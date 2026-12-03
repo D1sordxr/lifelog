@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -119,6 +120,7 @@ func (s *Server) pinSubmit(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		log.Printf("pin: set by user %d", u.TGID)
 		s.setUnlock(w, r, u.ID, version)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -165,6 +167,10 @@ func (s *Server) pinChange(w http.ResponseWriter, r *http.Request) {
 // pinResult — общий ответ на проверку PIN: блокировка, неверный, успех.
 func (s *Server) pinResult(w http.ResponseWriter, r *http.Request, u *store.User, result store.PINCheck, err error) {
 	ctx := r.Context()
+	action := "unlock"
+	if r.URL.Path == "/pin/change" {
+		action = "change"
+	}
 	var locked *store.PINLockedError
 	tooMany := func(prefix string, until time.Time) {
 		wait := until.Sub(s.opt.Now())
@@ -176,6 +182,7 @@ func (s *Server) pinResult(w http.ResponseWriter, r *http.Request, u *store.User
 	}
 	switch {
 	case errors.As(err, &locked):
+		log.Printf("pin: %s attempt while locked, user %d", action, u.TGID)
 		tooMany("Слишком много попыток. ", locked.Until)
 	case errors.Is(err, store.ErrPINChanged):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "locked": true})
@@ -184,17 +191,20 @@ func (s *Server) pinResult(w http.ResponseWriter, r *http.Request, u *store.User
 	case !result.OK && result.Left == 0:
 		// эта ошибка включила блокировку — сразу сообщаем
 		if st, err := s.st.PINStatus(ctx, u.ID); err == nil && st.LockedUntil.After(s.opt.Now()) {
+			log.Printf("pin: %s wrong, user %d, locked until %s", action, u.TGID, st.LockedUntil.UTC().Format(time.RFC3339))
 			tooMany("Неверный PIN. ", st.LockedUntil)
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "Неверный PIN", "left": 0})
 	case !result.OK:
+		log.Printf("pin: %s wrong, user %d, attempts left %d", action, u.TGID, result.Left)
 		msg := "Неверный PIN"
 		if result.Left > 0 {
 			msg += fmt.Sprintf(" (осталось попыток: %d)", result.Left)
 		}
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": msg, "left": result.Left})
 	default:
+		log.Printf("pin: %s ok, user %d", action, u.TGID)
 		s.setUnlock(w, r, u.ID, result.Version)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}
@@ -214,6 +224,7 @@ func (s *Server) pinLock(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	log.Printf("pin: locked by user %d", u.TGID)
 	clearUnlock(w)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

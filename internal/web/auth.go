@@ -156,11 +156,12 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 	}
 	tu := &d.User
 	if !s.opt.Allow.Allowed(tu.ID, tu.Username) {
-		log.Printf("auth: user %d not allowed", tu.ID)
+		log.Printf("auth: user %d not allowed%s", tu.ID, atName(tu.Username))
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": tg.NotAllowedText})
 		return
 	}
 	if u, _ := s.sessionUser(r); u != nil && u.TGID == tu.ID {
+		log.Printf("auth: open user %d (existing session)", tu.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "changed": false})
 		return
 	}
@@ -180,7 +181,16 @@ func (s *Server) authTelegram(w http.ResponseWriter, r *http.Request) {
 		Partitioned: true,
 	})
 	clearUnlock(w)
+	log.Printf("auth: login user %d (new session)", tu.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "changed": true})
+}
+
+// atName — « @username» для лога, если он есть.
+func atName(username string) string {
+	if username == "" {
+		return ""
+	}
+	return " @" + username
 }
 
 // downloadToken — POST /auth/download: ссылка на один формат и диапазон.
