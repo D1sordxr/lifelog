@@ -89,3 +89,29 @@ func TestBuildChartDefault24hAxis(t *testing.T) {
 		t.Fatalf("energy track should be omitted when no energy data:\n%s", svg)
 	}
 }
+
+func TestBuildChartMixedTimezones(t *testing.T) {
+	yerevan, _ := time.LoadLocation("Asia/Yerevan")
+	vietnam, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, vietnam)
+	sleep7 := 7 * time.Hour
+	entries := []store.Entry{
+		{
+			Day:   store.Day{WakeAt: time.Date(2026, 12, 15, 8, 0, 0, 0, yerevan), TZ: "Asia/Yerevan"},
+			Sleep: &sleep7,
+		},
+		{
+			Day:   store.Day{WakeAt: time.Date(2026, 12, 16, 8, 0, 0, 0, vietnam), TZ: "Asia/Ho_Chi_Minh"},
+			Sleep: &sleep7,
+		},
+	}
+	cd := buildChart(entries, nil, start, 30, vietnam)
+	svg := string(cd.SVG)
+	// Оба дня (в Ереване 08:00+04 и во Вьетнаме 08:00+07) на графике показаны по своему местному времени 01:00–08:00.
+	if !strings.Contains(svg, "15.12: 01:00–08:00, 7:00") || !strings.Contains(svg, "16.12: 01:00–08:00, 7:00") {
+		t.Fatalf("chart bars should use each day's local clock:\n%s", svg)
+	}
+	if cd.AvgWake != "08:00" || cd.SpreadWake != "±0 мин" {
+		t.Fatalf("mixed-tz avg wake should reflect local clock: avg=%s spread=%s", cd.AvgWake, cd.SpreadWake)
+	}
+}

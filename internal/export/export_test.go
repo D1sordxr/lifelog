@@ -260,3 +260,70 @@ func TestActivitiesExportAndRoundTrip(t *testing.T) {
 		t.Fatalf("csv round-trip activities: %+v", dst)
 	}
 }
+
+func TestMultiTimezoneExportAndRoundTrip(t *testing.T) {
+	yerevan, _ := time.LoadLocation("Asia/Yerevan")
+	vietnam, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
+	s, err := store.Open(filepath.Join(t.TempDir(), "tz.db"), yerevan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	u := s.For(1)
+
+	d1, _ := u.Wake(ctx, time.Date(2026, 12, 15, 5, 30, 0, 0, yerevan))
+	u.Bed(ctx, d1.ID, time.Date(2026, 12, 16, 2, 0, 0, 0, yerevan))
+	u.SetTZ(ctx, "Asia/Ho_Chi_Minh", false)
+	u.Wake(ctx, time.Date(2026, 12, 16, 10, 0, 0, 0, vietnam))
+
+	entries, err := u.RangeDates(ctx, "", "")
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries: %+v %v", entries, err)
+	}
+
+	var md bytes.Buffer
+	if err := WriteMarkdown(&md, entries, vietnam); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Часовой пояс: по дням (указан при смене).",
+		"| 2026-12-15 Вт (UTC+04) | 05:30 | 02:00 (16.12) |",
+		"| 2026-12-16 Ср (UTC+07) | 10:00 | — | 5:00 |",
+	} {
+		if !strings.Contains(md.String(), want) {
+			t.Errorf("markdown lacks %q:\n%s", want, md.String())
+		}
+	}
+
+	var js bytes.Buffer
+	if err := WriteJSON(&js, entries, vietnam); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"tz": "Asia/Yerevan"`) || !strings.Contains(js.String(), `"tz": "Asia/Ho_Chi_Minh"`) ||
+		!strings.Contains(js.String(), `+04:00`) || !strings.Contains(js.String(), `+07:00`) {
+		t.Fatalf("json multi-tz:\n%s", js.String())
+	}
+
+	var csvBuf bytes.Buffer
+	if err := WriteCSV(&csvBuf, entries, vietnam); err != nil {
+		t.Fatal(err)
+	}
+	b, err := store.Open(filepath.Join(t.TempDir(), "tz2.db"), vietnam)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	rows, perr, err := ParseCSV(strings.NewReader(csvBuf.String()), vietnam)
+	if err != nil || len(perr) > 0 {
+		t.Fatalf("parse multi-tz csv: %v %v", err, perr)
+	}
+	res, err := b.For(1).Import(ctx, rows)
+	if err != nil || len(res.Errors) > 0 {
+		t.Fatalf("import multi-tz csv: %v %v", err, res.Errors)
+	}
+	dst, _ := b.For(1).RangeDates(ctx, "", "")
+	if len(dst) != 2 || dst[0].TZ != "Asia/Yerevan" || dst[1].TZ != "Asia/Ho_Chi_Minh" || dst[0].LocalDate(vietnam) != "2026-12-15" {
+		t.Fatalf("round-trip multi-tz: %+v", dst)
+	}
+}

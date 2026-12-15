@@ -11,6 +11,7 @@ import (
 type ImportRow struct {
 	Line       int
 	WakeAt     time.Time
+	TZ         string
 	Values     map[string]string
 	Activities []string
 }
@@ -32,27 +33,52 @@ func (ds *Days) Import(ctx context.Context, rows []ImportRow) (ImportResult, err
 		return res, err
 	}
 	defer tx.Rollback()
+	userTZ, userLoc, err := ds.tz(ctx, tx)
+	if err != nil {
+		return res, err
+	}
 	now := s.now()
 
 	for _, r := range rows {
-		from, to, _ := DayBounds(r.WakeAt.In(s.loc).Format("2006-01-02"), s.loc)
-		d, err := queryDay(ctx, tx, `SELECT `+dayCols+` FROM days WHERE user_id = ? AND wake_at >= ? AND wake_at < ? ORDER BY wake_at, id LIMIT 1`,
-			ds.uid, fmtTime(from), fmtTime(to))
+		tzName := r.TZ
+		if tzName != "" {
+			if _, err := LoadLocation(tzName); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("строка %d: tz: %v", r.Line, err))
+				continue
+			}
+		} else {
+			tzName = userTZ
+		}
+		rowLoc := ResolveLocation(tzName, userLoc)
+		localDate := r.WakeAt.In(rowLoc).Format("2006-01-02")
+		dateUTC, _ := time.Parse("2006-01-02", localDate)
+		candidates, err := queryDays(ctx, tx, `SELECT `+dayCols+` FROM days WHERE user_id = ? AND wake_at >= ? AND wake_at < ? ORDER BY wake_at, id`,
+			ds.uid, fmtTime(dateUTC.Add(-26*time.Hour)), fmtTime(dateUTC.Add(50*time.Hour)))
 		if err != nil {
 			return res, err
 		}
+		var d *Day
+		for i := range candidates {
+			if candidates[i].LocalDate(userLoc) == localDate {
+				d = &candidates[i]
+				break
+			}
+		}
 		isNew := d == nil
 		if isNew {
-			d = &Day{}
+			d = &Day{TZ: tzName}
+		} else if r.TZ != "" {
+			d.TZ = r.TZ
 		}
 		d.WakeAt = r.WakeAt.UTC()
+		dayLoc := d.Loc(userLoc)
 		rowErr := func() error {
 			for _, f := range Fields {
 				if f.Name == "wake_at" {
 					continue
 				}
 				if v, ok := r.Values[f.Name]; ok && v != "" {
-					if err := f.Set(d, v, s.loc, now); err != nil {
+					if err := f.Set(d, v, dayLoc, now); err != nil {
 						return fmt.Errorf("%s: %w", f.Name, err)
 					}
 				}

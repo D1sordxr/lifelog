@@ -96,15 +96,24 @@ func ParseCSV(r io.Reader, loc *time.Location) ([]store.ImportRow, []string, err
 
 func parseRow(get func(string) string, loc *time.Location) (store.ImportRow, error) {
 	row := store.ImportRow{Values: map[string]string{}}
+	rowLoc := loc
+	if tzName := get("tz"); tzName != "" {
+		l, err := store.LoadLocation(tzName)
+		if err != nil {
+			return row, fmt.Errorf("tz: %w", err)
+		}
+		row.TZ = tzName
+		rowLoc = l
+	}
 	var base *time.Time
 	if ds := get("date"); ds != "" {
-		d, err := parseDate(ds, loc)
+		d, err := parseDate(ds, rowLoc)
 		if err != nil {
 			return row, err
 		}
 		base = &d
 	}
-	wake, err := parseFlexTime(get("wake_at"), base, nil, loc)
+	wake, err := parseFlexTime(get("wake_at"), base, nil, rowLoc)
 	if err != nil {
 		return row, fmt.Errorf("wake_at: %w", err)
 	}
@@ -113,11 +122,11 @@ func parseRow(get func(string) string, loc *time.Location) (store.ImportRow, err
 	}
 	row.WakeAt = *wake
 	if base == nil {
-		b := dateOf(*wake, loc)
+		b := dateOf(*wake, rowLoc)
 		base = &b
 	}
 	for _, name := range []string{"bed_at", "train_start"} {
-		t, err := parseFlexTime(get(name), base, wake, loc)
+		t, err := parseFlexTime(get(name), base, wake, rowLoc)
 		if err != nil {
 			return row, fmt.Errorf("%s: %w", name, err)
 		}

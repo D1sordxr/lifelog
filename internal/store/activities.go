@@ -338,22 +338,52 @@ func (d *Days) ToggleActivity(ctx context.Context, dayID, activityID int64) (boo
 	return done, tx.Commit()
 }
 
-// rolling7Bounds возвращает UTC-границы скользящего 7-дневного окна [asOf-6д, asOf] в часовом поясе хранилища.
-func (d *Days) rolling7Bounds(asOf time.Time) (start, end time.Time) {
-	ref := asOf.In(d.s.loc)
-	dayStart := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, d.s.loc)
-	return dayStart.AddDate(0, 0, -6), dayStart.AddDate(0, 0, 1)
-}
-
 // ActivityLast7 — сколько раз активность отмечена за скользящие 7 календарных дней [asOf-6д, asOf].
 func (d *Days) ActivityLast7(ctx context.Context, activityID int64, asOf time.Time) (int, error) {
-	weekStart, end := d.rolling7Bounds(asOf)
-	var n int
-	err := d.s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM day_activities da
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return d.ActivityLast7OnDate(ctx, activityID, asOf.In(userLoc).Format("2006-01-02"))
+}
+
+// ActivityLast7OnDate — выполнений активности за скользящие 7 календарных дней [refDate-6д, refDate].
+func (d *Days) ActivityLast7OnDate(ctx context.Context, activityID int64, refDate string) (int, error) {
+	refT, err := time.Parse("2006-01-02", refDate)
+	if err != nil {
+		return 0, err
+	}
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
+		return 0, err
+	}
+	weekStartDate := refT.AddDate(0, 0, -6).Format("2006-01-02")
+	rows, err := d.s.db.QueryContext(ctx, `SELECT dy.wake_at, dy.tz FROM day_activities da
 		JOIN days dy ON dy.id = da.day_id
 		WHERE dy.user_id = ? AND da.activity_id = ? AND dy.wake_at >= ? AND dy.wake_at < ?`,
-		d.uid, activityID, fmtTime(weekStart), fmtTime(end)).Scan(&n)
-	return n, err
+		d.uid, activityID, fmtTime(refT.Add(-8*24*time.Hour)), fmtTime(refT.Add(50*time.Hour)))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var (
+			wake nullTime
+			tzNm sql.NullString
+		)
+		if err := rows.Scan(&wake, &tzNm); err != nil {
+			return 0, err
+		}
+		if wake.t == nil {
+			continue
+		}
+		ld := wake.t.In(ResolveLocation(tzNm.String, userLoc)).Format("2006-01-02")
+		if ld >= weekStartDate && ld <= refDate {
+			n++
+		}
+	}
+	return n, rows.Err()
 }
 
 // DayActivities возвращает список активностей для экрана дня: все активные плюс
@@ -361,6 +391,10 @@ func (d *Days) ActivityLast7(ctx context.Context, activityID int64, asOf time.Ti
 func (d *Days) DayActivities(ctx context.Context, day *Day) ([]ActivityStatus, error) {
 	all, err := d.activities(ctx, d.s.db, true)
 	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
 		return nil, err
 	}
 
@@ -382,23 +416,34 @@ func (d *Days) DayActivities(ctx context.Context, day *Day) ([]ActivityStatus, e
 		return nil, err
 	}
 
-	weekStart, end := d.rolling7Bounds(day.WakeAt)
+	refDate := day.LocalDate(userLoc)
+	refT, _ := time.Parse("2006-01-02", refDate)
+	weekStartDate := refT.AddDate(0, 0, -6).Format("2006-01-02")
 	counts := map[int64]int{}
-	crows, err := d.s.db.QueryContext(ctx, `SELECT da.activity_id, COUNT(*) FROM day_activities da
+	crows, err := d.s.db.QueryContext(ctx, `SELECT da.activity_id, dy.wake_at, dy.tz FROM day_activities da
 		JOIN days dy ON dy.id = da.day_id
-		WHERE dy.user_id = ? AND dy.wake_at >= ? AND dy.wake_at < ?
-		GROUP BY da.activity_id`, d.uid, fmtTime(weekStart), fmtTime(end))
+		WHERE dy.user_id = ? AND dy.wake_at >= ? AND dy.wake_at < ?`,
+		d.uid, fmtTime(refT.Add(-8*24*time.Hour)), fmtTime(refT.Add(50*time.Hour)))
 	if err != nil {
 		return nil, err
 	}
 	for crows.Next() {
-		var aid int64
-		var cnt int
-		if err := crows.Scan(&aid, &cnt); err != nil {
+		var (
+			aid  int64
+			wake nullTime
+			tzNm sql.NullString
+		)
+		if err := crows.Scan(&aid, &wake, &tzNm); err != nil {
 			crows.Close()
 			return nil, err
 		}
-		counts[aid] = cnt
+		if wake.t == nil {
+			continue
+		}
+		ld := wake.t.In(ResolveLocation(tzNm.String, userLoc)).Format("2006-01-02")
+		if ld >= weekStartDate && ld <= refDate {
+			counts[aid]++
+		}
 	}
 	crows.Close()
 	if err := crows.Err(); err != nil {

@@ -41,11 +41,17 @@ func (s *Server) chart(w http.ResponseWriter, r *http.Request) {
 	if n != 60 && n != 90 {
 		n = 30
 	}
-	today := s.opt.Now().In(s.loc)
-	start := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, s.loc).AddDate(0, 0, -(n - 1))
-	end := start.AddDate(0, 0, n)
+	_, userLoc, err := s.userTZ(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	today := s.opt.Now().In(userLoc)
+	start := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, userLoc).AddDate(0, 0, -(n - 1))
+	startDate := start.Format("2006-01-02")
+	endDate := today.Format("2006-01-02")
 	ctx := r.Context()
-	entries, err := s.days(r).Range(ctx, start, end)
+	entries, err := s.days(r).RangeDates(ctx, startDate, endDate)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -55,7 +61,7 @@ func (s *Server) chart(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	data := buildChart(entries, acts, start, n, s.loc)
+	data := buildChart(entries, acts, start, n, userLoc)
 	data.Options = []int{30, 60, 90}
 	s.render(w, http.StatusOK, "chart.html", page{Title: "График сна", Active: "chart", Data: data})
 }
@@ -70,50 +76,53 @@ type chartDaySlot struct {
 }
 
 func buildChart(entries []store.Entry, catalog []store.Activity, start time.Time, n int, loc *time.Location) chartData {
-	// offset — минуты от 18:00 накануне даты day. На переходе DST
-	// шкала прошедшего времени может расходиться с местными часами.
-	offset := func(t time.Time, day time.Time) float64 {
-		a := time.Date(day.Year(), day.Month(), day.Day()-1, anchorHour, 0, 0, 0, loc)
+	// offset — минуты от 18:00 накануне даты day в поясе этого дня.
+	offset := func(t time.Time, day time.Time, dloc *time.Location) float64 {
+		a := time.Date(day.Year(), day.Month(), day.Day()-1, anchorHour, 0, 0, 0, dloc)
 		return t.Sub(a).Minutes()
 	}
 
 	type plotEntry struct {
-		e   store.Entry
-		day time.Time
-		i   int
-		wo  float64
-		bo  float64
+		e    store.Entry
+		dloc *time.Location
+		day  time.Time
+		i    int
+		wo   float64
+		bo   float64
 	}
 
 	var (
-		cd                = chartData{Days: n}
-		plotted           []plotEntry
-		slots             = make([]chartDaySlot, n)
-		minMin            = 0.0
-		maxMin            = 1440.0
-		sleepSum          time.Duration
-		wakeOffs, bedOffs []float64
+		cd                 = chartData{Days: n}
+		plotted            []plotEntry
+		slots              = make([]chartDaySlot, n)
+		minMin             = 0.0
+		maxMin             = 1440.0
+		sleepSum           time.Duration
+		wakeOffs, bedOffs  []float64
 		energySum, energyN int
-		seenActs          = map[string]bool{}
+		seenActs           = map[string]bool{}
 	)
+	startUTC := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
 	for i := 0; i < n; i++ {
-		slots[i].date = start.AddDate(0, 0, i).Format("02.01")
+		slots[i].date = startUTC.AddDate(0, 0, i).Format("02.01")
 	}
 
 	for _, e := range entries {
-		wake := e.WakeAt.In(loc)
-		day := time.Date(wake.Year(), wake.Month(), wake.Day(), 0, 0, 0, 0, loc)
-		i := int(math.Round(day.Sub(start).Hours() / 24))
+		dloc := e.Loc(loc)
+		wake := e.WakeAt.In(dloc)
+		day := time.Date(wake.Year(), wake.Month(), wake.Day(), 0, 0, 0, 0, dloc)
+		dayUTC := time.Date(wake.Year(), wake.Month(), wake.Day(), 0, 0, 0, 0, time.UTC)
+		i := int(dayUTC.Sub(startUTC) / (24 * time.Hour))
 		if i < 0 || i >= n {
 			continue
 		}
-		wo := offset(e.WakeAt, day)
+		wo := offset(e.WakeAt, day, dloc)
 		if wo > maxMin {
 			maxMin = math.Min(1800, math.Ceil(wo/180)*180)
 		}
 		var bo float64
 		if e.Sleep != nil {
-			bo = offset(e.WakeAt.Add(-*e.Sleep), day)
+			bo = offset(e.WakeAt.Add(-*e.Sleep), day, dloc)
 			if bo < minMin {
 				minMin = math.Max(-360, math.Floor(bo/180)*180)
 			}
@@ -122,16 +131,16 @@ func buildChart(entries []store.Entry, catalog []store.Activity, start time.Time
 		}
 		wakeOffs = append(wakeOffs, wo)
 		if e.BedAt != nil {
-			bedOffs = append(bedOffs, offset(*e.BedAt, day.AddDate(0, 0, 1)))
+			bedOffs = append(bedOffs, offset(*e.BedAt, day.AddDate(0, 0, 1), dloc))
 		}
-		plotted = append(plotted, plotEntry{e: e, day: day, i: i, wo: wo, bo: bo})
+		plotted = append(plotted, plotEntry{e: e, dloc: dloc, day: day, i: i, wo: wo, bo: bo})
 
 		sl := &slots[i]
 		sl.hasEntry = true
 		if e.HasTrain() {
 			cd.Workouts++
 			sl.hasTrain = true
-			if info := trainSummary(&e.Day, loc); info != "" {
+			if info := trainSummary(&e.Day, dloc); info != "" {
 				if sl.trainInfo == "" {
 					sl.trainInfo = info
 				} else {
@@ -225,12 +234,12 @@ func buildChart(entries []store.Entry, catalog []store.Activity, start time.Time
 	bw := math.Max(colW*0.7, 1.5)
 	for _, p := range plotted {
 		x := ml + float64(p.i)*colW
-		wake := p.e.WakeAt.In(loc)
+		wake := p.e.WakeAt.In(p.dloc)
 		if p.e.Sleep != nil {
 			y1, y2 := y(p.bo), y(p.wo)
 			fmt.Fprintf(&b, `<rect class="bar" x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.1f"><title>%s: %s–%s, %s</title></rect>`,
 				x+(colW-bw)/2, y1, bw, math.Max(y2-y1, 1), math.Min(bw/2, 3),
-				wake.Format("02.01"), p.e.WakeAt.Add(-*p.e.Sleep).In(loc).Format("15:04"), wake.Format("15:04"), ru.Dur(p.e.Sleep))
+				wake.Format("02.01"), p.e.WakeAt.Add(-*p.e.Sleep).In(p.dloc).Format("15:04"), wake.Format("15:04"), ru.Dur(p.e.Sleep))
 		} else {
 			fmt.Fprintf(&b, `<circle class="dot" cx="%.1f" cy="%.1f" r="%.1f"><title>%s: подъём %s</title></circle>`,
 				x+colW/2, y(p.wo), math.Max(math.Min(colW*0.35, 4), 2), wake.Format("02.01"), wake.Format("15:04"))

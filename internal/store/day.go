@@ -20,6 +20,7 @@ type Day struct {
 	TrainType    string
 	Energy       *int
 	Report       string
+	TZ           string // IANA-пояс дня (фиксируется при подъёме); пусто = fallback
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -66,8 +67,15 @@ func WithSleep(prev *Day, days []Day) []Entry {
 	return out
 }
 
-// LocalDate — дата дня (локальная дата подъёма) в формате 2006-01-02.
-func (d *Day) LocalDate(loc *time.Location) string { return d.WakeAt.In(loc).Format("2006-01-02") }
+// Loc возвращает часовой пояс дня (или fallback, если у дня не задан).
+func (d *Day) Loc(fallback *time.Location) *time.Location {
+	return ResolveLocation(d.TZ, fallback)
+}
+
+// LocalDate — дата дня (локальная дата подъёма в поясе этого дня) в формате 2006-01-02.
+func (d *Day) LocalDate(fallback *time.Location) string {
+	return d.WakeAt.In(d.Loc(fallback)).Format("2006-01-02")
+}
 
 // HasTrain — отмечена ли тренировка в этот день.
 func (d *Day) HasTrain() bool {
@@ -84,7 +92,7 @@ type TrainStats struct {
 
 const hasTrainSQL = `(COALESCE(train_type, '') <> '' OR train_minutes IS NOT NULL OR train_start IS NOT NULL)`
 
-const dayCols = `id, wake_at, bed_at, train_start, train_minutes, train_type, energy, report, created_at, updated_at`
+const dayCols = `id, wake_at, bed_at, train_start, train_minutes, train_type, energy, report, tz, created_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -100,9 +108,9 @@ func scanDay(sc scanner) (Day, error) {
 		d                                  Day
 		wake, bed, train, created, updated nullTime
 		trainMin, energy                   sql.NullInt64
-		trainType, report                  sql.NullString
+		trainType, report, tz              sql.NullString
 	)
-	if err := sc.Scan(&d.ID, &wake, &bed, &train, &trainMin, &trainType, &energy, &report, &created, &updated); err != nil {
+	if err := sc.Scan(&d.ID, &wake, &bed, &train, &trainMin, &trainType, &energy, &report, &tz, &created, &updated); err != nil {
 		return d, err
 	}
 	if wake.t == nil {
@@ -121,6 +129,7 @@ func scanDay(sc scanner) (Day, error) {
 	}
 	d.TrainType = trainType.String
 	d.Report = report.String
+	d.TZ = tz.String
 	if created.t != nil {
 		d.CreatedAt = *created.t
 	}
@@ -174,10 +183,10 @@ func nullInt(p *int) any {
 
 func insertDay(ctx context.Context, q querier, uid int64, d *Day, now time.Time) error {
 	res, err := q.ExecContext(ctx, `INSERT INTO days
-		(user_id, wake_at, bed_at, train_start, train_minutes, train_type, energy, report, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(user_id, wake_at, bed_at, train_start, train_minutes, train_type, energy, report, tz, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		uid, fmtTime(d.WakeAt), fmtTimePtr(d.BedAt), fmtTimePtr(d.TrainStart), nullInt(d.TrainMinutes),
-		nullStr(d.TrainType), nullInt(d.Energy), nullStr(d.Report), fmtTime(now), fmtTime(now))
+		nullStr(d.TrainType), nullInt(d.Energy), nullStr(d.Report), d.TZ, fmtTime(now), fmtTime(now))
 	if err != nil {
 		return err
 	}
@@ -189,10 +198,10 @@ func insertDay(ctx context.Context, q querier, uid int64, d *Day, now time.Time)
 func updateDay(ctx context.Context, q querier, uid int64, d *Day, now time.Time) error {
 	res, err := q.ExecContext(ctx, `UPDATE days SET
 		wake_at = ?, bed_at = ?, train_start = ?, train_minutes = ?, train_type = ?,
-		energy = ?, report = ?, updated_at = ?
+		energy = ?, report = ?, tz = ?, updated_at = ?
 		WHERE id = ? AND user_id = ?`,
 		fmtTime(d.WakeAt), fmtTimePtr(d.BedAt), fmtTimePtr(d.TrainStart), nullInt(d.TrainMinutes),
-		nullStr(d.TrainType), nullInt(d.Energy), nullStr(d.Report), fmtTime(now), d.ID, uid)
+		nullStr(d.TrainType), nullInt(d.Energy), nullStr(d.Report), d.TZ, fmtTime(now), d.ID, uid)
 	if err != nil {
 		return err
 	}
@@ -287,9 +296,13 @@ func (d *Days) WakeWithPrevBed(ctx context.Context, t time.Time, prevBed string)
 			return last, nil
 		}
 	}
+	userTZ, userLoc, err := d.tz(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	now := d.s.now()
 	if prevBed != "" && last != nil && last.BedAt == nil {
-		bed, err := parseTime(prevBed, d.s.loc, t)
+		bed, err := parseTime(prevBed, last.Loc(userLoc), t)
 		if err != nil {
 			return nil, &InputError{err}
 		}
@@ -307,7 +320,7 @@ func (d *Days) WakeWithPrevBed(ctx context.Context, t time.Time, prevBed string)
 			}
 		}
 	}
-	day := &Day{WakeAt: t}
+	day := &Day{WakeAt: t, TZ: userTZ}
 	if err := insertDay(ctx, tx, d.uid, day, now); err != nil {
 		return nil, err
 	}
@@ -466,45 +479,127 @@ func (d *Days) TrainTypes(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// TrainStats — дней с последней тренировки и число тренировок за последние 7 календарных дней
-// (включая дату asOf: интервал [asOf-6д, asOf]).
-func (d *Days) TrainStats(ctx context.Context, asOf time.Time) (TrainStats, error) {
-	var st TrainStats
-	loc := d.s.loc
-	ref := asOf.In(loc)
-	dayStart := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, loc)
-	end := dayStart.AddDate(0, 0, 1)
-	weekStart := dayStart.AddDate(0, 0, -6)
-
-	var (
-		wake     nullTime
-		lastType sql.NullString
-	)
-	err := d.s.db.QueryRowContext(ctx, `SELECT wake_at, train_type FROM days
-		WHERE user_id = ? AND wake_at < ? AND `+hasTrainSQL+`
-		ORDER BY wake_at DESC, id DESC LIMIT 1`, d.uid, fmtTime(end)).Scan(&wake, &lastType)
-	if errors.Is(err, sql.ErrNoRows) {
-		return st, nil
+// RangeDates — дни, чья локальная дата (в поясе каждого дня) попадает в [fromDate, toDate] (включительно, YYYY-MM-DD).
+// Пустая граница означает «без ограничения». Работает корректно при смешанных часовых поясах.
+func (d *Days) RangeDates(ctx context.Context, fromDate, toDate string) ([]Entry, error) {
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
+		return nil, err
 	}
+	q := `SELECT ` + dayCols + ` FROM days WHERE user_id = ?`
+	args := []any{d.uid}
+	if fromDate != "" {
+		t, err := time.Parse("2006-01-02", fromDate)
+		if err != nil {
+			return nil, fmt.Errorf("from: нужна дата ГГГГ-ММ-ДД")
+		}
+		q += ` AND wake_at >= ?`
+		args = append(args, fmtTime(t.Add(-26*time.Hour)))
+	}
+	if toDate != "" {
+		t, err := time.Parse("2006-01-02", toDate)
+		if err != nil {
+			return nil, fmt.Errorf("to: нужна дата ГГГГ-ММ-ДД")
+		}
+		q += ` AND wake_at < ?`
+		args = append(args, fmtTime(t.Add(50*time.Hour)))
+	}
+	q += ` ORDER BY wake_at ASC, id ASC`
+	raw, err := queryDays(ctx, d.s.db, q, args...)
+	if err != nil || len(raw) == 0 {
+		return nil, err
+	}
+	var days []Day
+	for _, day := range raw {
+		ld := day.LocalDate(userLoc)
+		if fromDate != "" && ld < fromDate {
+			continue
+		}
+		if toDate != "" && ld > toDate {
+			continue
+		}
+		days = append(days, day)
+	}
+	if len(days) == 0 {
+		return nil, nil
+	}
+	prev, err := d.Prev(ctx, &days[0])
+	if err != nil {
+		return nil, err
+	}
+	entries := WithSleep(prev, days)
+	if err := d.attachActivities(ctx, entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// TrainStats — дней с последней тренировки и число тренировок за последние 7 календарных дней
+// относительно даты asOf в часовом поясе пользователя.
+func (d *Days) TrainStats(ctx context.Context, asOf time.Time) (TrainStats, error) {
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
+		return TrainStats{}, err
+	}
+	return d.TrainStatsOnDate(ctx, asOf.In(userLoc).Format("2006-01-02"))
+}
+
+// TrainStatsOnDate — сводка по тренировкам на локальную дату refDate (YYYY-MM-DD):
+// дни с последней тренировки и число тренировок в скользящем окне [refDate-6д, refDate].
+func (d *Days) TrainStatsOnDate(ctx context.Context, refDate string) (TrainStats, error) {
+	var st TrainStats
+	refT, err := time.Parse("2006-01-02", refDate)
 	if err != nil {
 		return st, err
 	}
-	if wake.t != nil {
-		st.HasLast = true
-		st.LastType = lastType.String
-		lastLocal := wake.t.In(loc)
-		refDate := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, time.UTC)
-		lastDate := time.Date(lastLocal.Year(), lastLocal.Month(), lastLocal.Day(), 0, 0, 0, 0, time.UTC)
-		if days := int(refDate.Sub(lastDate) / (24 * time.Hour)); days > 0 {
-			st.DaysAgo = days
-		}
-	}
-	if err := d.s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM days
-		WHERE user_id = ? AND wake_at >= ? AND wake_at < ? AND `+hasTrainSQL,
-		d.uid, fmtTime(weekStart), fmtTime(end)).Scan(&st.Last7); err != nil {
+	_, userLoc, err := d.TZ(ctx)
+	if err != nil {
 		return st, err
 	}
-	return st, nil
+	weekStartDate := refT.AddDate(0, 0, -6).Format("2006-01-02")
+	upperUTC := fmtTime(refT.Add(50 * time.Hour))
+
+	rows, err := d.s.db.QueryContext(ctx, `SELECT wake_at, train_type, tz FROM days
+		WHERE user_id = ? AND wake_at < ? AND `+hasTrainSQL+`
+		ORDER BY wake_at DESC, id DESC`, d.uid, upperUTC)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			wake           nullTime
+			lastType, tzNm sql.NullString
+		)
+		if err := rows.Scan(&wake, &lastType, &tzNm); err != nil {
+			return st, err
+		}
+		if wake.t == nil {
+			continue
+		}
+		ld := wake.t.In(ResolveLocation(tzNm.String, userLoc)).Format("2006-01-02")
+		if ld > refDate {
+			continue
+		}
+		if !st.HasLast {
+			st.HasLast = true
+			st.LastType = lastType.String
+			if lastT, err := time.Parse("2006-01-02", ld); err == nil {
+				if days := int(refT.Sub(lastT) / (24 * time.Hour)); days > 0 {
+					st.DaysAgo = days
+				}
+			}
+		}
+		if ld >= weekStartDate {
+			st.Last7++
+		} else {
+			// Записи идут по убыванию wake_at; выходим, как только ушли дальше 8 дней от refT.
+			if wake.t.Before(refT.Add(-8 * 24 * time.Hour)) {
+				break
+			}
+		}
+	}
+	return st, rows.Err()
 }
 
 // DayBounds — UTC-границы локальной даты date (2006-01-02): [начало, начало следующей).

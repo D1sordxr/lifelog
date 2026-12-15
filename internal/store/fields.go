@@ -134,18 +134,18 @@ func (d *Days) SetField(ctx context.Context, id int64, name, value string) (*Day
 	if !ok {
 		return nil, &InputError{fmt.Errorf("неизвестное поле %q", name)}
 	}
-	return d.edit(ctx, id, func(day *Day, now time.Time) error {
-		return f.Set(day, value, d.s.loc, now)
+	return d.edit(ctx, id, func(day *Day, loc *time.Location, now time.Time) error {
+		return f.Set(day, value, loc, now)
 	})
 }
 
 // SetFields меняет несколько полей за раз (сохранение формы без JS).
 // Поля, которых нет в values, не трогаются.
 func (d *Days) SetFields(ctx context.Context, id int64, values map[string]string) (*Day, error) {
-	return d.edit(ctx, id, func(day *Day, now time.Time) error {
+	return d.edit(ctx, id, func(day *Day, loc *time.Location, now time.Time) error {
 		for _, f := range Fields {
 			if v, ok := values[f.Name]; ok {
-				if err := f.Set(day, v, d.s.loc, now); err != nil {
+				if err := f.Set(day, v, loc, now); err != nil {
 					return fmt.Errorf("%s: %w", f.Name, err)
 				}
 			}
@@ -154,7 +154,7 @@ func (d *Days) SetFields(ctx context.Context, id int64, values map[string]string
 	})
 }
 
-func (d *Days) edit(ctx context.Context, id int64, apply func(*Day, time.Time) error) (*Day, error) {
+func (d *Days) edit(ctx context.Context, id int64, apply func(*Day, *time.Location, time.Time) error) (*Day, error) {
 	tx, err := d.s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -164,8 +164,12 @@ func (d *Days) edit(ctx context.Context, id int64, apply func(*Day, time.Time) e
 	if err != nil {
 		return nil, err
 	}
+	_, userLoc, err := d.tz(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	now := d.s.now()
-	if err := apply(day, now); err != nil {
+	if err := apply(day, day.Loc(userLoc), now); err != nil {
 		return nil, &InputError{err}
 	}
 	if err := day.Validate(); err != nil {

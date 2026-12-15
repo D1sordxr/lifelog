@@ -342,3 +342,48 @@ func TestActivitiesFlow(t *testing.T) {
 		t.Fatalf("deleted activity still on data page:\n%s", dataBody)
 	}
 }
+
+func TestTimezoneSwitchingWebFlow(t *testing.T) {
+	yerevan, _ := time.LoadLocation("Asia/Yerevan")
+	vietnam, _ := time.LoadLocation("Asia/Ho_Chi_Minh")
+	st, err := store.Open(filepath.Join(t.TempDir(), "tz.db"), yerevan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Date(2026, 12, 15, 22, 56, 0, 0, yerevan)
+	clock := func() time.Time { return now }
+	st.SetClock(clock)
+	srv := httptest.NewServer(New(st, Options{Now: clock}))
+	t.Cleanup(srv.Close)
+	e := &env{t: t, srv: srv, now: now, c: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+
+	// День 1 в Ереване (22:56+04).
+	e.do("POST", "/wake", url.Values{})
+	now = time.Date(2026, 12, 16, 2, 0, 0, 0, yerevan)
+	e.do("POST", "/days/1/bed", url.Values{})
+
+	// Переключаем пояс пользователя на Вьетнам (+07:00).
+	if code, body := e.do("POST", "/tz", url.Values{"tz": {"Bad/Zone"}}); code != http.StatusBadRequest || !strings.Contains(body, "неизвестный часовой пояс") {
+		t.Fatalf("bad tz: %d %s", code, body)
+	}
+	if code, _ := e.do("POST", "/tz", url.Values{"tz": {"Asia/Ho_Chi_Minh"}}); code != http.StatusSeeOther {
+		t.Fatalf("set tz: %d", code)
+	}
+
+	// День 2 во Вьетнаме (10:00+07) → сон 5:00, а день 1 в истории остался 22:56 с меткой UTC+04.
+	now = time.Date(2026, 12, 16, 10, 0, 0, 0, vietnam)
+	e.do("POST", "/wake", url.Values{})
+	if _, body := e.do("GET", "/", nil); !strings.Contains(body, `data-wake>10:00</b>`) || !strings.Contains(body, `data-sleep>5:00</b>`) {
+		t.Fatalf("vietnam today:\n%s", body)
+	}
+	if _, hist := e.do("GET", "/history", nil); !strings.Contains(hist, "22:56 → 02:00") || !strings.Contains(hist, "UTC&#43;04") {
+		t.Fatalf("history mixed tz:\n%s", hist)
+	}
+	if _, day1 := e.do("GET", "/days/1", nil); !strings.Contains(day1, "Asia/Yerevan (UTC&#43;04)") || !strings.Contains(day1, `value="2026-12-15T22:56"`) {
+		t.Fatalf("old yerevan day page:\n%s", day1)
+	}
+	if _, md := e.do("GET", "/export.md", nil); !strings.Contains(md, "2026-12-15 Вт (UTC+04) | 22:56") || !strings.Contains(md, "2026-12-16 Ср (UTC+07) | 10:00") {
+		t.Fatalf("export.md mixed tz:\n%s", md)
+	}
+}

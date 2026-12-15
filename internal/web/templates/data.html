@@ -77,6 +77,24 @@
   </details>
   {{end}}
 
+  <h2 id="tz">Часовой пояс</h2>
+  <p class="muted small">Сейчас: <b>{{.UserTZLabel}}</b>. При смене пояса прошлые дни сохраняют своё время, а новые пишутся в новом поясе.</p>
+  {{if .TZError}}<div class="notice err">{{.TZError}}</div>{{end}}
+  <form method="post" action="/tz" class="tz-form">
+    <div class="row">
+      <input type="text" name="tz" value="{{.UserTZ}}" list="tz-list" placeholder="Asia/Yerevan" autocomplete="off" required>
+      <button class="btn small">Сохранить</button>
+    </div>
+    <datalist id="tz-list">{{range .TZOptions}}<option value="{{.}}">{{end}}</datalist>
+    <div class="tz-tools">
+      <button type="button" class="link small-link" data-detect-tz>Определить с устройства</button>
+      <span class="st" data-tz-status aria-live="polite"></span>
+    </div>
+    {{if .HasOpenDay}}
+    <label class="chk"><input type="checkbox" name="update_current" value="1" checked> Применить и к текущему открытому дню</label>
+    {{end}}
+  </form>
+
   <h2>Экспорт</h2>
   <form method="get" action="/export.md" class="export">
     <div class="row">
@@ -100,7 +118,7 @@
 
   <h2>Импорт CSV</h2>
   <form method="post" action="/import" enctype="multipart/form-data">
-    <p class="muted small">Формат как у экспорта. Колонки по заголовку: <code>date, wake_at, bed_at, train_start, train_minutes, train_type, activities, energy, report</code>; обязательна <code>wake_at</code>. Время — полное (<code>2026-01-31T07:30:00+03:00</code>, <code>2026-01-31 07:30</code>) или <code>ЧЧ:ММ</code> вместе с колонкой <code>date</code>; отбой раньше подъёма считается следующими сутками. Если день с такой датой подъёма уже есть — заполненные ячейки его обновят.</p>
+    <p class="muted small">Формат как у экспорта. Колонки по заголовку: <code>date, tz, wake_at, bed_at, train_start, train_minutes, train_type, activities, energy, report</code>; обязательна <code>wake_at</code>. Время — полное (<code>2026-01-31T07:30:00+03:00</code>, <code>2026-01-31 07:30</code>) или <code>ЧЧ:ММ</code> вместе с колонкой <code>date</code>; отбой раньше подъёма считается следующими сутками. Если день с такой датой подъёма уже есть — заполненные ячейки его обновят.</p>
     <div class="field"><input type="file" name="file" accept=".csv,text/csv,text/plain"></div>
     <div class="field">
       <label for="csv">или вставь текст</label>

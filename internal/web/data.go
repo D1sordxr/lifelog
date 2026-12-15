@@ -4,26 +4,27 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"lifelog/internal/export"
 	"lifelog/internal/store"
 )
 
 func (s *Server) exportCSV(w http.ResponseWriter, r *http.Request) {
-	s.export(w, r, "csv", "text/csv; charset=utf-8", func(w http.ResponseWriter, e []store.Entry) error {
-		return export.WriteCSV(w, e, s.loc)
+	s.export(w, r, "csv", "text/csv; charset=utf-8", func(w http.ResponseWriter, e []store.Entry, loc *time.Location) error {
+		return export.WriteCSV(w, e, loc)
 	})
 }
 
 func (s *Server) exportJSON(w http.ResponseWriter, r *http.Request) {
-	s.export(w, r, "json", "application/json; charset=utf-8", func(w http.ResponseWriter, e []store.Entry) error {
-		return export.WriteJSON(w, e, s.loc)
+	s.export(w, r, "json", "application/json; charset=utf-8", func(w http.ResponseWriter, e []store.Entry, loc *time.Location) error {
+		return export.WriteJSON(w, e, loc)
 	})
 }
 
 func (s *Server) exportMD(w http.ResponseWriter, r *http.Request) {
-	s.export(w, r, "md", "text/markdown; charset=utf-8", func(w http.ResponseWriter, e []store.Entry) error {
-		return export.WriteMarkdown(w, e, s.loc)
+	s.export(w, r, "md", "text/markdown; charset=utf-8", func(w http.ResponseWriter, e []store.Entry, loc *time.Location) error {
+		return export.WriteMarkdown(w, e, loc)
 	})
 }
 
@@ -46,8 +47,13 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	_, userLoc, err := s.userTZ(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	status := http.StatusOK
-	switch rows, perr, err := parseOrNil(src, s); {
+	switch rows, perr, err := parseOrNil(src, userLoc); {
 	case src == nil:
 		data.Message = "Выбери файл или вставь CSV."
 		status = http.StatusBadRequest
@@ -76,9 +82,9 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 	s.render(w, status, "data.html", page{Title: "Данные", Active: "data", Data: data})
 }
 
-func parseOrNil(src io.Reader, s *Server) ([]store.ImportRow, []string, error) {
+func parseOrNil(src io.Reader, loc *time.Location) ([]store.ImportRow, []string, error) {
 	if src == nil {
 		return nil, nil, nil
 	}
-	return export.ParseCSV(src, s.loc)
+	return export.ParseCSV(src, loc)
 }

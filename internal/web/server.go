@@ -80,6 +80,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /history", s.history)
 	m.HandleFunc("GET /chart", s.chart)
 	m.HandleFunc("GET /data", s.dataPage)
+	m.HandleFunc("POST /tz", s.setTZ)
 	m.HandleFunc("POST /activities", s.addActivity)
 	m.HandleFunc("POST /activities/{id}/move", s.moveActivity)
 	m.HandleFunc("POST /activities/{id}/rename", s.renameActivity)

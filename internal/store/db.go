@@ -56,6 +56,18 @@ func Open(path string, loc *time.Location) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	// Фиксируем пояс сервера у старых дней и владельца, чтобы будущие перелёты
+	// или смена TZ сервера не сдвинули уже записанную историю.
+	if def := CanonicalTZ(loc); def != "" {
+		if _, err := s.db.Exec(`UPDATE days SET tz = ? WHERE tz = ''`, def); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("backfill days.tz: %w", err)
+		}
+		if _, err := s.db.Exec(`UPDATE users SET tz = ? WHERE id = ? AND tz = ''`, def, OwnerID); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("backfill owner tz: %w", err)
+		}
+	}
 	return s, nil
 }
 

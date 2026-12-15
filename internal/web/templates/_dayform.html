@@ -11,7 +11,7 @@
     <label for="bed_at">Отбой <span class="st" aria-live="polite"></span></label>
     <input type="datetime-local" id="bed_at" name="bed_at" value="{{$v.bed_at}}">
   </div>
-  <p class="muted small">Сон перед этим днём: <b data-sleep>{{.Day.Sleep}}</b></p>
+  <p class="muted small">Сон перед этим днём: <b data-sleep>{{.Day.Sleep}}</b>{{if .Day.DayTZ}} · пояс: {{.Day.DayTZ}}{{end}}</p>
   {{else}}
   <details class="wake-box">
     <summary class="wake-bar">

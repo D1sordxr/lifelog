@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lifelog/internal/export"
 	"lifelog/internal/ru"
 	"lifelog/internal/store"
 )
@@ -21,6 +22,7 @@ type dayView struct {
 	ID                 int64
 	DateLong           string
 	WakeHM             string
+	DayTZ              string // непусто, если пояс дня отличается от текущего пояса пользователя
 	Values             map[string]string
 	Energy             int
 	Sleep              string
@@ -40,16 +42,55 @@ type dayView struct {
 
 var energyOpts = []int{1, 2, 3, 4, 5}
 
+var commonTimezones = []string{
+	"Europe/Moscow",
+	"Asia/Yerevan",
+	"Asia/Tbilisi",
+	"Asia/Almaty",
+	"Asia/Tashkent",
+	"Asia/Dubai",
+	"Asia/Bangkok",
+	"Asia/Ho_Chi_Minh",
+	"Asia/Makassar",
+	"Asia/Singapore",
+	"Asia/Tokyo",
+	"Asia/Seoul",
+	"Europe/Istanbul",
+	"Europe/Belgrade",
+	"Europe/Warsaw",
+	"Europe/Berlin",
+	"Europe/London",
+	"America/New_York",
+	"America/Los_Angeles",
+	"UTC",
+}
+
+func (s *Server) userTZ(r *http.Request) (string, *time.Location, error) {
+	return s.days(r).TZ(r.Context())
+}
+
+func shortOffset(t time.Time) string {
+	return "UTC" + strings.TrimSuffix(t.Format("-07:00"), ":00")
+}
+
 func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
+	userTZ, userLoc, err := s.userTZ(r)
+	if err != nil {
+		return nil, err
+	}
+	dayLoc := d.Loc(userLoc)
 	v := &dayView{
 		ID:       d.ID,
 		UserID:   s.days(r).UserID(),
-		DateLong: ru.DateLong(d.WakeAt.In(s.loc)),
-		WakeHM:   s.hm(&d.WakeAt),
+		DateLong: ru.DateLong(d.WakeAt.In(dayLoc)),
+		WakeHM:   hmIn(&d.WakeAt, dayLoc),
 		Values:   map[string]string{},
 	}
+	if d.TZ != "" && userTZ != "" && d.TZ != userTZ {
+		v.DayTZ = d.TZ + " (" + shortOffset(d.WakeAt.In(dayLoc)) + ")"
+	}
 	for _, f := range store.Fields {
-		v.Values[f.Name] = f.Get(d, s.loc)
+		v.Values[f.Name] = f.Get(d, dayLoc)
 	}
 	if d.Energy != nil {
 		v.Energy = *d.Energy
@@ -62,13 +103,13 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 	if prev != nil && prev.BedAt == nil {
 		if gap := d.WakeAt.Sub(prev.WakeAt); gap > 0 && gap <= 48*time.Hour {
 			v.MissingPrevBedID = prev.ID
-			v.MissingPrevBedDate = ru.DateShort(prev.WakeAt.In(s.loc), s.opt.Now().In(s.loc))
+			v.MissingPrevBedDate = ru.DateShort(prev.WakeAt.In(prev.Loc(userLoc)), s.opt.Now().In(userLoc))
 		}
 	}
 	v.Stale = d.BedAt == nil && s.opt.Now().Sub(d.WakeAt) > store.StaleAfter
 	v.HasTrain = d.HasTrain()
 	v.HasTrainDetails = d.TrainStart != nil || d.TrainMinutes != nil
-	ts, err := s.days(r).TrainStats(r.Context(), d.WakeAt)
+	ts, err := s.days(r).TrainStatsOnDate(r.Context(), d.LocalDate(userLoc))
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +144,11 @@ func (s *Server) dayID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-func (s *Server) hm(t *time.Time) string {
+func hmIn(t *time.Time, loc *time.Location) string {
 	if t == nil {
 		return "—"
 	}
-	return t.In(s.loc).Format("15:04")
+	return t.In(loc).Format("15:04")
 }
 
 // --- Сегодня ---
@@ -136,10 +177,16 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if latest != nil {
+		_, userLoc, err := s.userTZ(r)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		lastLoc := latest.Loc(userLoc)
 		now := s.opt.Now()
 		data.LastID = latest.ID
-		data.LastDate = ru.DateLong(latest.WakeAt.In(s.loc))
-		data.LastBed = s.hm(latest.BedAt)
+		data.LastDate = ru.DateLong(latest.WakeAt.In(lastLoc))
+		data.LastBed = hmIn(latest.BedAt, lastLoc)
 		data.CanUnbed = latest.BedAt != nil && now.Sub(*latest.BedAt) < 12*time.Hour && now.Sub(latest.WakeAt) <= 48*time.Hour
 		if ts, err := s.days(r).TrainStats(ctx, now); err == nil && ts.HasLast {
 			data.TrainStats = trainStatsText(ts)
@@ -279,13 +326,20 @@ func (s *Server) saveField(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusInternalServerError, map[string]any{"error": internalError})
 		return
 	}
+	_, userLoc, err := s.userTZ(r)
+	if err != nil {
+		s.logError(err)
+		reply(http.StatusInternalServerError, map[string]any{"error": internalError})
+		return
+	}
+	dayLoc := d.Loc(userLoc)
 	f, _ := store.FieldByName(name)
 	sl, _ := s.days(r).SleepBefore(r.Context(), d)
-	ts, _ := s.days(r).TrainStats(r.Context(), d.WakeAt)
+	ts, _ := s.days(r).TrainStatsOnDate(r.Context(), d.LocalDate(userLoc))
 	reply(http.StatusOK, map[string]any{
 		"ok":          true,
-		"value":       f.Get(d, s.loc),
-		"wake_hm":     s.hm(&d.WakeAt),
+		"value":       f.Get(d, dayLoc),
+		"wake_hm":     hmIn(&d.WakeAt, dayLoc),
 		"sleep":       ru.Dur(sl),
 		"train_stats": trainStatsText(ts),
 		"has_train":   d.HasTrain(),
@@ -329,7 +383,8 @@ func (s *Server) toggleActivity(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusInternalServerError, map[string]any{"error": internalError})
 		return
 	}
-	last7, _ := s.days(r).ActivityLast7(r.Context(), aid, d.WakeAt)
+	_, userLoc, _ := s.userTZ(r)
+	last7, _ := s.days(r).ActivityLast7OnDate(r.Context(), aid, d.LocalDate(userLoc))
 	reply(http.StatusOK, map[string]any{"ok": true, "done": done, "last7": last7})
 }
 
@@ -363,10 +418,10 @@ func (s *Server) inputOrFail(w http.ResponseWriter, err error) {
 const historyPageSize = 50
 
 type historyRow struct {
-	ID                                                int64
-	Date, Wake, Bed, Sleep, Train, Activities, Report string
-	Energy                                            int
-	Open                                              bool
+	ID                                                    int64
+	Date, Wake, Bed, Sleep, Train, Activities, Report, TZ string
+	Energy                                                int
+	Open                                                  bool
 }
 
 type historyData struct {
@@ -399,18 +454,29 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	now := s.opt.Now().In(s.loc)
+	userTZ, userLoc, err := s.userTZ(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	now := s.opt.Now().In(userLoc)
 	data := historyData{Page: pg, PrevPage: pg - 1, NextPage: pg + 1, HasPrev: pg > 0, HasNext: (pg+1)*historyPageSize < total}
 	for _, e := range entries {
+		dloc := e.Loc(userLoc)
+		tzTag := ""
+		if e.TZ != "" && userTZ != "" && e.TZ != userTZ {
+			tzTag = shortOffset(e.WakeAt.In(dloc))
+		}
 		row := historyRow{
-			ID:     e.ID,
-			Date:   ru.DateShort(e.WakeAt.In(s.loc), now),
-			Wake:   s.hm(&e.WakeAt),
-			Bed:    s.hm(e.BedAt),
+			ID:         e.ID,
+			Date:       ru.DateShort(e.WakeAt.In(dloc), now),
+			Wake:       hmIn(&e.WakeAt, dloc),
+			Bed:        hmIn(e.BedAt, dloc),
 			Sleep:      ru.Dur(e.Sleep),
-			Train:      trainSummary(&e.Day, s.loc),
+			Train:      trainSummary(&e.Day, dloc),
 			Activities: strings.Join(e.Activities, " · "),
 			Report:     snippet(e.Report, 120),
+			TZ:         tzTag,
 			Open:       cur != nil && e.ID == cur.ID,
 		}
 		if e.Energy != nil {
@@ -452,6 +518,11 @@ type dataPageData struct {
 	PIN                bool // показать «Сменить PIN»
 	From, To           string
 	Count              int
+	UserTZ             string
+	UserTZLabel        string
+	HasOpenDay         bool
+	TZOptions          []string
+	TZError            string
 	ActiveActivities   []store.Activity
 	LastActivityIdx    int
 	ArchivedActivities []store.Activity
@@ -471,12 +542,24 @@ func (s *Server) loadDataPage(r *http.Request) (dataPageData, error) {
 	if err != nil {
 		return dataPageData{}, err
 	}
-	now := s.opt.Now().In(s.loc)
+	userTZ, userLoc, err := s.userTZ(r)
+	if err != nil {
+		return dataPageData{}, err
+	}
+	cur, err := s.days(r).Current(ctx)
+	if err != nil {
+		return dataPageData{}, err
+	}
+	now := s.opt.Now().In(userLoc)
 	d := dataPageData{
-		PIN:   s.tgMode(),
-		From:  now.AddDate(0, 0, -29).Format("2006-01-02"),
-		To:    now.Format("2006-01-02"),
-		Count: n,
+		PIN:         s.tgMode(),
+		From:        now.AddDate(0, 0, -29).Format("2006-01-02"),
+		To:          now.Format("2006-01-02"),
+		Count:       n,
+		UserTZ:      userTZ,
+		UserTZLabel: export.TZLabel(userLoc),
+		HasOpenDay:  cur != nil,
+		TZOptions:   commonTimezones,
 	}
 	for _, a := range all {
 		if a.ArchivedAt == nil {
@@ -487,6 +570,30 @@ func (s *Server) loadDataPage(r *http.Request) (dataPageData, error) {
 	}
 	d.LastActivityIdx = len(d.ActiveActivities) - 1
 	return d, nil
+}
+
+func (s *Server) setTZ(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	updateCurrent := r.PostForm.Get("update_current") == "1"
+	if err := s.days(r).SetTZ(r.Context(), r.PostForm.Get("tz"), updateCurrent); err != nil {
+		var ie *store.InputError
+		if errors.As(err, &ie) {
+			d, lerr := s.loadDataPage(r)
+			if lerr != nil {
+				s.fail(w, lerr)
+				return
+			}
+			d.TZError = err.Error()
+			s.render(w, http.StatusBadRequest, "data.html", page{Title: "Данные", Active: "data", Data: d})
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/data#tz", http.StatusSeeOther)
 }
 
 func (s *Server) dataPage(w http.ResponseWriter, r *http.Request) {
@@ -607,19 +714,21 @@ func (s *Server) setActivityArchived(w http.ResponseWriter, r *http.Request, arc
 	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
 }
 
-// rangeParams разбирает ?from=&to= (локальные даты, включительно).
-func (s *Server) rangeParams(q url.Values) (from, to time.Time, label string, err error) {
+// rangeParams разбирает ?from=&to= (локальные даты YYYY-MM-DD, включительно).
+func (s *Server) rangeParams(q url.Values) (from, to, label string, err error) {
 	label = "all"
 	if v := q.Get("from"); v != "" {
-		if from, _, err = store.DayBounds(v, s.loc); err != nil {
-			return from, to, "", fmt.Errorf("from: нужна дата ГГГГ-ММ-ДД")
+		if _, err = time.Parse("2006-01-02", v); err != nil {
+			return "", "", "", fmt.Errorf("from: нужна дата ГГГГ-ММ-ДД")
 		}
+		from = v
 		label = v
 	}
 	if v := q.Get("to"); v != "" {
-		if _, to, err = store.DayBounds(v, s.loc); err != nil {
-			return from, to, "", fmt.Errorf("to: нужна дата ГГГГ-ММ-ДД")
+		if _, err = time.Parse("2006-01-02", v); err != nil {
+			return "", "", "", fmt.Errorf("to: нужна дата ГГГГ-ММ-ДД")
 		}
+		to = v
 		if label == "all" {
 			label = "start"
 		}
@@ -628,13 +737,18 @@ func (s *Server) rangeParams(q url.Values) (from, to time.Time, label string, er
 	return from, to, label, nil
 }
 
-func (s *Server) export(w http.ResponseWriter, r *http.Request, ext, ctype string, write func(http.ResponseWriter, []store.Entry) error) {
+func (s *Server) export(w http.ResponseWriter, r *http.Request, ext, ctype string, write func(http.ResponseWriter, []store.Entry, *time.Location) error) {
 	from, to, label, err := s.rangeParams(r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	entries, err := s.days(r).Range(r.Context(), from, to)
+	_, userLoc, err := s.userTZ(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	entries, err := s.days(r).RangeDates(r.Context(), from, to)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -646,7 +760,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request, ext, ctype strin
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="lifelog-%s.%s"`, url.PathEscape(label), ext))
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if err := write(w, entries); err != nil {
+	if err := write(w, entries, userLoc); err != nil {
 		s.fail(w, err)
 	}
 }

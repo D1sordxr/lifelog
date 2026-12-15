@@ -228,14 +228,7 @@ func (s *Server) downloadBinding(path string, values url.Values) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return path + "|" + fmtTimeBound(from) + "|" + fmtTimeBound(to), nil
-}
-
-func fmtTimeBound(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
+	return path + "|" + from + "|" + to, nil
 }
 
 // Случайная часть отличает даже сессии одного пользователя, выданные в одну секунду.

@@ -330,6 +330,23 @@
     });
   }
 
+  // Определение часового пояса с устройства.
+  var detectTZ = document.querySelector("[data-detect-tz]");
+  if (detectTZ) {
+    detectTZ.addEventListener("click", function () {
+      var st = document.querySelector("[data-tz-status]");
+      var tz = "";
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+      if (!tz) {
+        flash(st, "не удалось определить", "err");
+        return;
+      }
+      var input = detectTZ.form && detectTZ.form.elements.tz;
+      if (input) input.value = tz;
+      flash(st, tz + " — нажми «Сохранить»", "ok");
+    });
+  }
+
   // Копирование Markdown в буфер обмена.
   var copyBtn = document.querySelector("[data-copy-md]");
   if (copyBtn) {
