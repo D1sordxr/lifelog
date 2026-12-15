@@ -215,3 +215,48 @@ func TestMarkdownUserFieldsAreText(t *testing.T) {
 		t.Fatalf("поля должны остаться текстом:\n%s", out)
 	}
 }
+
+func TestActivitiesExportAndRoundTrip(t *testing.T) {
+	a := openTest(t)
+	ctx := context.Background()
+	u := a.For(1)
+	d1, _ := u.Wake(ctx, time.Date(2026, 12, 10, 12, 0, 0, 0, tz))
+	u.Wake(ctx, time.Date(2026, 12, 11, 12, 0, 0, 0, tz))
+	jp, _ := u.AddActivity(ctx, "Японский")
+	lc, _ := u.AddActivity(ctx, "Литкод")
+	u.ToggleActivity(ctx, d1.ID, jp.ID)
+	u.ToggleActivity(ctx, d1.ID, lc.ID)
+
+	src, err := u.Range(ctx, time.Time{}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var md bytes.Buffer
+	if err := WriteMarkdown(&md, src, tz); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md.String(), "| Дата | Подъём | Отбой | Сон | Тренировка | Активности | Энергия |") ||
+		!strings.Contains(md.String(), "| Японский, Литкод |") {
+		t.Fatalf("markdown activities:\n%s", md.String())
+	}
+
+	var js bytes.Buffer
+	if err := WriteJSON(&js, src, tz); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"Японский"`) || !strings.Contains(js.String(), `"Литкод"`) {
+		t.Fatalf("json activities:\n%s", js.String())
+	}
+
+	var csvBuf bytes.Buffer
+	if err := WriteCSV(&csvBuf, src, tz); err != nil {
+		t.Fatal(err)
+	}
+	b := openTest(t)
+	importCSV(t, b, csvBuf.String())
+	dst, _ := b.For(1).Range(ctx, time.Time{}, time.Time{})
+	if len(dst) != 2 || strings.Join(dst[0].Activities, ",") != "Японский,Литкод" || len(dst[1].Activities) != 0 {
+		t.Fatalf("csv round-trip activities: %+v", dst)
+	}
+}

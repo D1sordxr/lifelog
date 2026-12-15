@@ -191,6 +191,13 @@ func TestTelegramAuth(t *testing.T) {
 	if resp, _ := e.req("POST", "/days/1/unbed", tester, url.Values{}, nil); resp.StatusCode != 404 {
 		t.Errorf("tester unbeds owner's day: %d", resp.StatusCode)
 	}
+	e.req("POST", "/activities", owner, url.Values{"name": {"Японский"}}, nil)
+	if resp, _ := e.req("POST", "/days/1/activity", tester, url.Values{"activity_id": {"1"}}, nil); resp.StatusCode != 404 {
+		t.Errorf("tester toggles owner's activity: %d", resp.StatusCode)
+	}
+	if resp, _ := e.req("POST", "/activities/1/archive", tester, url.Values{}, nil); resp.StatusCode != 404 {
+		t.Errorf("tester archives owner's activity: %d", resp.StatusCode)
+	}
 	if _, body := e.req("GET", "/export.md", tester, nil, nil); strings.Contains(body, "секрет") {
 		t.Error("tester export leaks owner's data")
 	}

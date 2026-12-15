@@ -25,6 +25,26 @@
   </details>
   {{end}}
 
+  {{if .Day.Activities}}
+  <div class="field">
+    <div class="field-head">
+      <span class="lbl-text">Активности</span>
+      <a class="head-link" href="/data#activities">настроить</a>
+      <span class="st" aria-live="polite"></span>
+    </div>
+    <div class="act-grid" role="group" aria-label="Активности">
+      {{range .Day.Activities}}
+      <button type="button" class="act-btn{{if .ArchivedAt}} archived{{end}}" data-activity="{{.ID}}" aria-pressed="{{if .Done}}true{{else}}false{{end}}">
+        <span class="act-name">{{.Name}}</span>
+        <span class="act-cnt" data-act-cnt>{{.Last7}}/7</span>
+      </button>
+      {{end}}
+    </div>
+  </div>
+  {{else if not .Day.ShowBed}}
+  <p class="act-empty"><a href="/data#activities">+ Настроить свои активности</a> <span class="muted small">(отмечаются в 1 тап)</span></p>
+  {{end}}
+
   <details class="train-box"{{if .Day.HasTrain}} open{{end}}>
     <summary class="train-bar">
       <span class="train-title">Тренировка</span>

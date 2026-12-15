@@ -130,6 +130,13 @@ func parseRow(get func(string) string, loc *time.Location) (store.ImportRow, err
 			row.Values[name] = v
 		}
 	}
+	if v := get("activities"); v != "" {
+		for _, part := range strings.Split(v, ",") {
+			if name := strings.TrimSpace(part); name != "" {
+				row.Activities = append(row.Activities, name)
+			}
+		}
+	}
 	return row, nil
 }
 

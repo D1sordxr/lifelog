@@ -15,7 +15,7 @@ import (
 )
 
 // Columns — колонки CSV. Импорт принимает тот же формат (колонки по заголовку).
-var Columns = []string{"date", "wake_at", "bed_at", "sleep_minutes", "train_start", "train_minutes", "train_type", "energy", "report"}
+var Columns = []string{"date", "wake_at", "bed_at", "sleep_minutes", "train_start", "train_minutes", "train_type", "activities", "energy", "report"}
 
 const sleepNote = "Сон = подъём этого дня − отбой предыдущего дня; пусто, если отбой не отмечен или пропущены дни."
 
@@ -63,6 +63,7 @@ func WriteCSV(w io.Writer, entries []store.Entry, loc *time.Location) error {
 			tstr(e.TrainStart, loc),
 			istr(e.TrainMinutes),
 			e.TrainType,
+			strings.Join(e.Activities, ", "),
 			istr(e.Energy),
 			e.Report,
 		})
@@ -77,11 +78,12 @@ type jsonDay struct {
 	BedAt        *string `json:"bed_at"`
 	SleepMinutes *int    `json:"sleep_minutes"`
 	Sleep        *string `json:"sleep"`
-	TrainStart   *string `json:"train_start"`
-	TrainMinutes *int    `json:"train_minutes"`
-	TrainType    *string `json:"train_type"`
-	Energy       *int    `json:"energy"`
-	Report       *string `json:"report"`
+	TrainStart   *string  `json:"train_start"`
+	TrainMinutes *int     `json:"train_minutes"`
+	TrainType    *string  `json:"train_type"`
+	Activities   []string `json:"activities,omitempty"`
+	Energy       *int     `json:"energy"`
+	Report       *string  `json:"report"`
 }
 
 func optStr(s string) *string {
@@ -103,6 +105,7 @@ func WriteJSON(w io.Writer, entries []store.Entry, loc *time.Location) error {
 			TrainStart:   optStr(tstr(e.TrainStart, loc)),
 			TrainMinutes: e.TrainMinutes,
 			TrainType:    optStr(e.TrainType),
+			Activities:   e.Activities,
 			Energy:       e.Energy,
 			Report:       optStr(e.Report),
 		}
@@ -135,8 +138,20 @@ func WriteMarkdown(w io.Writer, entries []store.Entry, loc *time.Location) error
 		return err
 	}
 
-	b.WriteString("| Дата | Подъём | Отбой | Сон | Тренировка | Энергия |\n")
-	b.WriteString("|---|---|---|---|---|---|\n")
+	hasActivities := false
+	for _, e := range entries {
+		if len(e.Activities) > 0 {
+			hasActivities = true
+			break
+		}
+	}
+	if hasActivities {
+		b.WriteString("| Дата | Подъём | Отбой | Сон | Тренировка | Активности | Энергия |\n")
+		b.WriteString("|---|---|---|---|---|---|---|\n")
+	} else {
+		b.WriteString("| Дата | Подъём | Отбой | Сон | Тренировка | Энергия |\n")
+		b.WriteString("|---|---|---|---|---|---|\n")
+	}
 	hm := func(t *time.Time, base time.Time) string {
 		if t == nil {
 			return "—"
@@ -151,7 +166,7 @@ func WriteMarkdown(w io.Writer, entries []store.Entry, loc *time.Location) error
 	for _, e := range entries {
 		wake := e.WakeAt.In(loc)
 		train := "—"
-		if e.TrainType != "" || e.TrainMinutes != nil || e.TrainStart != nil {
+		if e.HasTrain() {
 			var parts []string
 			if e.TrainType != "" {
 				parts = append(parts, mdCell(e.TrainType))
@@ -168,8 +183,21 @@ func WriteMarkdown(w io.Writer, entries []store.Entry, loc *time.Location) error
 		if e.Energy != nil {
 			energy = strconv.Itoa(*e.Energy)
 		}
-		fmt.Fprintf(&b, "| %s %s | %s | %s | %s | %s | %s |\n",
-			wake.Format("2006-01-02"), ru.Weekday(wake), wake.Format("15:04"), hm(e.BedAt, e.WakeAt), ru.Dur(e.Sleep), train, energy)
+		if hasActivities {
+			acts := "—"
+			if len(e.Activities) > 0 {
+				escaped := make([]string, len(e.Activities))
+				for i, a := range e.Activities {
+					escaped[i] = mdCell(a)
+				}
+				acts = strings.Join(escaped, ", ")
+			}
+			fmt.Fprintf(&b, "| %s %s | %s | %s | %s | %s | %s | %s |\n",
+				wake.Format("2006-01-02"), ru.Weekday(wake), wake.Format("15:04"), hm(e.BedAt, e.WakeAt), ru.Dur(e.Sleep), train, acts, energy)
+		} else {
+			fmt.Fprintf(&b, "| %s %s | %s | %s | %s | %s | %s |\n",
+				wake.Format("2006-01-02"), ru.Weekday(wake), wake.Format("15:04"), hm(e.BedAt, e.WakeAt), ru.Dur(e.Sleep), train, energy)
+		}
 	}
 
 	hasReports := false

@@ -222,6 +222,43 @@
       });
     });
 
+    // Активности: переключение в 1 тап и обновление счётчика за 7 дней.
+    var actBusy = {};
+    var actUrl = "/days/" + form.dataset.id + "/activity";
+    form.querySelectorAll("[data-activity]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var aid = b.dataset.activity;
+        if (actBusy[aid]) return;
+        actBusy[aid] = true;
+        var prev = b.getAttribute("aria-pressed") === "true";
+        b.setAttribute("aria-pressed", String(!prev));
+        var st = statusFor(b);
+        flash(st, "сохраняю…");
+        var body = new URLSearchParams({ activity_id: aid });
+        fetch(actUrl, { method: "POST", body: body, credentials: "same-origin" })
+          .then(function (r) {
+            return r.json().then(function (j) {
+              if (!r.ok) {
+                if (j.locked && !document.hidden) location.reload();
+                throw new Error(j.error || ("HTTP " + r.status));
+              }
+              return j;
+            });
+          })
+          .then(function (j) {
+            b.setAttribute("aria-pressed", String(!!j.done));
+            var cnt = b.querySelector && b.querySelector("[data-act-cnt]");
+            if (cnt && j.last7 !== undefined) cnt.textContent = j.last7 + "/7";
+            flash(st, "сохранено", "ok");
+          })
+          .catch(function (e) {
+            b.setAttribute("aria-pressed", String(prev));
+            flash(st, "ошибка: " + e.message, "err");
+          })
+          .finally(function () { delete actBusy[aid]; });
+      });
+    });
+
     // Enter / «Готово» на клавиатуре не отправляет форму, а просто сохраняет поле.
     form.addEventListener("submit", function (e) {
       e.preventDefault();

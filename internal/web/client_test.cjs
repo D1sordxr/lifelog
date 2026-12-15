@@ -335,3 +335,55 @@ test("кнопка «+ время» вставляет таймстамп в о�
   await tick();
   assert.deepEqual(sent, [["report", "Утро\n09:05 — "]]);
 });
+
+test("кнопка активности переключается в 1 тап, обновляет счётчик и откатывается при ошибке", async () => {
+  const sessionStorage = memoryStorage();
+  const sent = [];
+  let failNext = false;
+  const cnt = { textContent: "2/7" };
+  const attrs = { "aria-pressed": "false" };
+  let onClick;
+  const btn = {
+    dataset: { activity: "5" },
+    closest: () => null,
+    querySelector: (s) => s === "[data-act-cnt]" ? cnt : null,
+    addEventListener: (e, fn) => { if (e === "click") onClick = fn; },
+    setAttribute: (k, v) => { attrs[k] = v; },
+    getAttribute: (k) => attrs[k]
+  };
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements: [],
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: (s) => s === "[data-activity]" ? [btn] : []
+  };
+  runScript("app.js", {
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (s) => s === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage, setTimeout: () => 1, clearTimeout() {},
+    fetch: async (url, { body }) => {
+      sent.push([url, body.get("activity_id")]);
+      if (failNext) return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+      return { ok: true, json: async () => ({ ok: true, done: true, last7: 3 }) };
+    }
+  });
+  await tick();
+
+  onClick();
+  await tick();
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  assert.equal(cnt.textContent, "3/7");
+  assert.deepEqual(sent, [["/days/7/activity", "5"]]);
+
+  failNext = true;
+  onClick();
+  await tick();
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  assert.equal(cnt.textContent, "3/7");
+});

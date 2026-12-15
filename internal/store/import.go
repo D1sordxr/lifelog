@@ -9,9 +9,10 @@ import (
 // ImportRow — одна строка импорта. Values — непустые значения полей реестра
 // (времена уже полные, см. export.ParseCSV); WakeAt — момент подъёма.
 type ImportRow struct {
-	Line   int
-	WakeAt time.Time
-	Values map[string]string
+	Line       int
+	WakeAt     time.Time
+	Values     map[string]string
+	Activities []string
 }
 
 // ImportResult — итог импорта.
@@ -71,6 +72,16 @@ func (ds *Days) Import(ctx context.Context, rows []ImportRow) (ImportResult, err
 		}
 		if err != nil {
 			return res, fmt.Errorf("строка %d: %w", r.Line, err)
+		}
+		for _, name := range r.Activities {
+			aid, err := ds.ensureActivityTx(ctx, tx, name, now)
+			if err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("строка %d: activities: %v", r.Line, err))
+				break
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO day_activities (day_id, activity_id) VALUES (?, ?)`, d.ID, aid); err != nil {
+				return res, fmt.Errorf("строка %d: %w", r.Line, err)
+			}
 		}
 	}
 	if len(res.Errors) > 0 {

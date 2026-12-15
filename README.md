@@ -24,8 +24,10 @@ Telegram Mini App; доступ можно ограничить своей се�
 | `POST /import` | импорт CSV (файл `file` или текст `csv`) |
 | `POST /wake` | новый день с подъёмом «сейчас» |
 | `POST /days/{id}/field` | автосохранение одного поля: `name`, `value` (`now` для времени) → JSON |
+| `POST /days/{id}/activity` | переключение личной активности дня (`activity_id`) → JSON |
 | `POST /days/{id}/bed` | отбой «сейчас» |
 | `POST /days/{id}/unbed` | снять отбой с последнего дня («ещё не сплю») |
+| `POST /activities` | добавить активность в справочник; `/activities/{id}/{move,archive,restore}` |
 | `POST /auth/telegram` | вход из Telegram Mini App (`init_data`) |
 | `GET /healthz` | проверка живости |
 
@@ -316,7 +318,8 @@ deploy/linux/               systemd-юнит
 - `0002_users.sql` — таблица `users` и `days.user_id` (старые дни → `users.id = 1`);
 - `0003_pin.sql` — PIN и счётчик неудачных попыток;
 - `0004_used_init_data.sql` — использованные initData (защита от повтора ссылки входа);
-- `0005_pin_version.sql` — версия PIN для отзыва разблокировок.
+- `0005_pin_version.sql` — версия PIN для отзыва разблокировок;
+- `0006_activities.sql` — справочник личных активностей и отметки по дням.
 
 ### Как добавить новое поле
 

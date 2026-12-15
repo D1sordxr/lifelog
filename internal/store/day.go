@@ -24,10 +24,11 @@ type Day struct {
 	UpdatedAt    time.Time
 }
 
-// Entry — день вместе с вычисленной длительностью сна перед ним.
+// Entry — день вместе с вычисленной длительностью сна перед ним и отмеченными активностями.
 type Entry struct {
 	Day
-	Sleep *time.Duration // nil, если сон неизвестен
+	Sleep      *time.Duration // nil, если сон неизвестен
+	Activities []string       // названия отмеченных активностей
 }
 
 // ErrNotFound — дня с таким id нет.
@@ -393,6 +394,9 @@ func (d *Days) Page(ctx context.Context, limit, offset int) ([]Entry, error) {
 	for i, j := 0, len(entries)-1; i < j; i, j = i+1, j-1 {
 		entries[i], entries[j] = entries[j], entries[i]
 	}
+	if err := d.attachActivities(ctx, entries); err != nil {
+		return nil, err
+	}
 	return entries, nil
 }
 
@@ -426,7 +430,11 @@ func (d *Days) Range(ctx context.Context, from, to time.Time) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return WithSleep(prev, days), nil
+	entries := WithSleep(prev, days)
+	if err := d.attachActivities(ctx, entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 // SleepBefore — сон перед днём day.

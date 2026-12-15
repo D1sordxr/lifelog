@@ -33,6 +33,7 @@ type dayView struct {
 	TrainStats         string
 	TrainTypes         []string
 	TrainChips         []string
+	Activities         []store.ActivityStatus
 	PrevID             int64
 	NextID             int64
 }
@@ -79,6 +80,9 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 		v.TrainChips = v.TrainTypes[:6]
 	} else {
 		v.TrainChips = v.TrainTypes
+	}
+	if v.Activities, err = s.days(r).DayActivities(r.Context(), d); err != nil {
+		return nil, err
 	}
 	return v, nil
 }
@@ -288,6 +292,47 @@ func (s *Server) saveField(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// toggleActivity — переключение одной активности дня. Ответ JSON.
+func (s *Server) toggleActivity(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	reply := func(status int, v map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(v)
+	}
+	if err := r.ParseForm(); err != nil {
+		reply(http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	aid, err := strconv.ParseInt(r.PostForm.Get("activity_id"), 10, 64)
+	if err != nil {
+		reply(http.StatusBadRequest, map[string]any{"error": "некорректная активность"})
+		return
+	}
+	done, err := s.days(r).ToggleActivity(r.Context(), id, aid)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		reply(http.StatusNotFound, map[string]any{"error": err.Error()})
+		return
+	case err != nil:
+		s.logError(err)
+		reply(http.StatusInternalServerError, map[string]any{"error": internalError})
+		return
+	}
+	d, err := s.days(r).Get(r.Context(), id)
+	if err != nil {
+		s.logError(err)
+		reply(http.StatusInternalServerError, map[string]any{"error": internalError})
+		return
+	}
+	last7, _ := s.days(r).ActivityLast7(r.Context(), aid, d.WakeAt)
+	reply(http.StatusOK, map[string]any{"ok": true, "done": done, "last7": last7})
+}
+
 func (s *Server) deleteDay(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.dayID(w, r)
 	if !ok {
@@ -318,10 +363,10 @@ func (s *Server) inputOrFail(w http.ResponseWriter, err error) {
 const historyPageSize = 50
 
 type historyRow struct {
-	ID                                    int64
-	Date, Wake, Bed, Sleep, Train, Report string
-	Energy                                int
-	Open                                  bool
+	ID                                                int64
+	Date, Wake, Bed, Sleep, Train, Activities, Report string
+	Energy                                            int
+	Open                                              bool
 }
 
 type historyData struct {
@@ -362,10 +407,11 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			Date:   ru.DateShort(e.WakeAt.In(s.loc), now),
 			Wake:   s.hm(&e.WakeAt),
 			Bed:    s.hm(e.BedAt),
-			Sleep:  ru.Dur(e.Sleep),
-			Train:  trainSummary(&e.Day, s.loc),
-			Report: snippet(e.Report, 120),
-			Open:   cur != nil && e.ID == cur.ID,
+			Sleep:      ru.Dur(e.Sleep),
+			Train:      trainSummary(&e.Day, s.loc),
+			Activities: strings.Join(e.Activities, " · "),
+			Report:     snippet(e.Report, 120),
+			Open:       cur != nil && e.ID == cur.ID,
 		}
 		if e.Energy != nil {
 			row.Energy = *e.Energy
@@ -403,19 +449,27 @@ func snippet(s string, n int) string {
 // --- Данные: экспорт/импорт ---
 
 type dataPageData struct {
-	PIN      bool // показать «Сменить PIN»
-	From, To string
-	Count    int
-	Result   *store.ImportResult
-	Errors   []string
-	Message  string
+	PIN                bool // показать «Сменить PIN»
+	From, To           string
+	Count              int
+	ActiveActivities   []store.Activity
+	LastActivityIdx    int
+	ArchivedActivities []store.Activity
+	ActivityError      string
+	Result             *store.ImportResult
+	Errors             []string
+	Message            string
 }
 
-func (s *Server) dataPage(w http.ResponseWriter, r *http.Request) {
-	n, err := s.days(r).Count(r.Context())
+func (s *Server) loadDataPage(r *http.Request) (dataPageData, error) {
+	ctx := r.Context()
+	n, err := s.days(r).Count(ctx)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return dataPageData{}, err
+	}
+	all, err := s.days(r).Activities(ctx, true)
+	if err != nil {
+		return dataPageData{}, err
 	}
 	now := s.opt.Now().In(s.loc)
 	d := dataPageData{
@@ -424,7 +478,101 @@ func (s *Server) dataPage(w http.ResponseWriter, r *http.Request) {
 		To:    now.Format("2006-01-02"),
 		Count: n,
 	}
+	for _, a := range all {
+		if a.ArchivedAt == nil {
+			d.ActiveActivities = append(d.ActiveActivities, a)
+		} else {
+			d.ArchivedActivities = append(d.ArchivedActivities, a)
+		}
+	}
+	d.LastActivityIdx = len(d.ActiveActivities) - 1
+	return d, nil
+}
+
+func (s *Server) dataPage(w http.ResponseWriter, r *http.Request) {
+	d, err := s.loadDataPage(r)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.render(w, http.StatusOK, "data.html", page{Title: "Данные", Active: "data", Data: d})
+}
+
+func (s *Server) addActivity(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if _, err := s.days(r).AddActivity(r.Context(), r.PostForm.Get("name")); err != nil {
+		var ie *store.InputError
+		if errors.As(err, &ie) {
+			d, lerr := s.loadDataPage(r)
+			if lerr != nil {
+				s.fail(w, lerr)
+				return
+			}
+			d.ActivityError = err.Error()
+			s.render(w, http.StatusBadRequest, "data.html", page{Title: "Данные", Active: "data", Data: d})
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
+}
+
+func (s *Server) moveActivity(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	delta := 0
+	switch r.PostForm.Get("dir") {
+	case "up":
+		delta = -1
+	case "down":
+		delta = 1
+	}
+	if err := s.days(r).MoveActivity(r.Context(), id, delta); err != nil {
+		s.inputOrFail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
+}
+
+func (s *Server) archiveActivity(w http.ResponseWriter, r *http.Request) {
+	s.setActivityArchived(w, r, true)
+}
+
+func (s *Server) restoreActivity(w http.ResponseWriter, r *http.Request) {
+	s.setActivityArchived(w, r, false)
+}
+
+func (s *Server) setActivityArchived(w http.ResponseWriter, r *http.Request, archived bool) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.days(r).SetActivityArchived(r.Context(), id, archived); err != nil {
+		var ie *store.InputError
+		if errors.As(err, &ie) {
+			d, lerr := s.loadDataPage(r)
+			if lerr != nil {
+				s.fail(w, lerr)
+				return
+			}
+			d.ActivityError = err.Error()
+			s.render(w, http.StatusBadRequest, "data.html", page{Title: "Данные", Active: "data", Data: d})
+			return
+		}
+		s.inputOrFail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
 }
 
 // rangeParams разбирает ?from=&to= (локальные даты, включительно).

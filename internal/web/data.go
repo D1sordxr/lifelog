@@ -41,13 +41,10 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 		src = strings.NewReader(text)
 	}
 
-	n, _ := s.days(r).Count(r.Context())
-	now := s.opt.Now().In(s.loc)
-	data := dataPageData{
-		PIN:   s.tgMode(),
-		From:  now.AddDate(0, 0, -29).Format("2006-01-02"),
-		To:    now.Format("2006-01-02"),
-		Count: n,
+	data, err := s.loadDataPage(r)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	status := http.StatusOK
 	switch rows, perr, err := parseOrNil(src, s); {
@@ -70,8 +67,10 @@ func (s *Server) importCSV(w http.ResponseWriter, r *http.Request) {
 			data.Errors = res.Errors
 			status = http.StatusBadRequest
 		} else {
+			if reloaded, err := s.loadDataPage(r); err == nil {
+				data = reloaded
+			}
 			data.Result = &res
-			data.Count, _ = s.days(r).Count(r.Context())
 		}
 	}
 	s.render(w, status, "data.html", page{Title: "Данные", Active: "data", Data: data})

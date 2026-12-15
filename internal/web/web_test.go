@@ -252,3 +252,71 @@ func TestTodayErgonomicsAndBedtimeRecovery(t *testing.T) {
 		t.Fatalf("unbed button should hide after 12h:\n%s", body)
 	}
 }
+
+func TestActivitiesFlow(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.now = time.Date(2026, 12, 14, 12, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+
+	// Пока активностей нет — показывается ссылка на настройку.
+	_, body := e.do("GET", "/", nil)
+	if !strings.Contains(body, "/data#activities") {
+		t.Fatalf("expected setup link:\n%s", body)
+	}
+
+	// Добавляем активности в справочник один раз.
+	if code, _ := e.do("POST", "/activities", url.Values{"name": {"Японский"}}); code != http.StatusSeeOther {
+		t.Fatalf("add jp: %d", code)
+	}
+	if code, _ := e.do("POST", "/activities", url.Values{"name": {"Литкод"}}); code != http.StatusSeeOther {
+		t.Fatalf("add lc: %d", code)
+	}
+	// Дубликат даёт 400 с текстом ошибки на странице /data.
+	if code, dupBody := e.do("POST", "/activities", url.Values{"name": {"японский"}}); code != http.StatusBadRequest || !strings.Contains(dupBody, "уже есть") {
+		t.Fatalf("duplicate: %d %s", code, dupBody)
+	}
+	// Поднимаем «Литкод» на первое место.
+	if code, _ := e.do("POST", "/activities/2/move", url.Values{"dir": {"up"}}); code != http.StatusSeeOther {
+		t.Fatalf("move up: %d", code)
+	}
+
+	// На «Сегодня» обе активности уже видны кнопками в нужном порядке, без ручного ввода.
+	_, body = e.do("GET", "/", nil)
+	if iLC, iJP := strings.Index(body, `data-activity="2"`), strings.Index(body, `data-activity="1"`); iLC < 0 || iJP < 0 || iLC > iJP {
+		t.Fatalf("activities order on today:\n%s", body)
+	}
+
+	// Переключаем «Литкод» в 1 тап → done=true, last7=1.
+	code, respBody := e.do("POST", "/days/1/activity", url.Values{"activity_id": {"2"}})
+	var j map[string]any
+	json.Unmarshal([]byte(respBody), &j)
+	if code != 200 || j["done"] != true || j["last7"] != float64(1) {
+		t.Fatalf("toggle activity: %d %s", code, respBody)
+	}
+
+	// В истории и Markdown-экспорте активность отображается.
+	if _, hist := e.do("GET", "/history", nil); !strings.Contains(hist, "Литкод") {
+		t.Fatalf("history lacks activity:\n%s", hist)
+	}
+	if _, md := e.do("GET", "/export.md", nil); !strings.Contains(md, "| Активности |") || !strings.Contains(md, "| Литкод |") {
+		t.Fatalf("export.md lacks activity:\n%s", md)
+	}
+
+	// Архивируем «Японский» → на новом дне виден только «Литкод», а в /data «Японский» в архиве.
+	if code, _ := e.do("POST", "/activities/1/archive", url.Values{}); code != http.StatusSeeOther {
+		t.Fatalf("archive: %d", code)
+	}
+	_, body = e.do("GET", "/", nil)
+	if strings.Contains(body, `data-activity="1"`) || !strings.Contains(body, `data-activity="2"`) {
+		t.Fatalf("archived activity should hide when unchecked:\n%s", body)
+	}
+	if _, dataBody := e.do("GET", "/data", nil); !strings.Contains(dataBody, "В архиве (1)") {
+		t.Fatalf("data page should show archive:\n%s", dataBody)
+	}
+	if code, _ := e.do("POST", "/activities/1/restore", url.Values{}); code != http.StatusSeeOther {
+		t.Fatalf("restore: %d", code)
+	}
+	if _, body = e.do("GET", "/", nil); !strings.Contains(body, `data-activity="1"`) {
+		t.Fatalf("restored activity should reappear:\n%s", body)
+	}
+}
