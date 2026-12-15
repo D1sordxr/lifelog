@@ -17,17 +17,21 @@ import (
 
 // dayView — день, подготовленный для шаблона формы.
 type dayView struct {
-	UserID     int64
-	ID         int64
-	DateLong   string
-	Values     map[string]string
-	Energy     int
-	Sleep      string
-	ShowBed    bool
-	Stale      bool
-	TrainTypes []string
-	PrevID     int64
-	NextID     int64
+	UserID          int64
+	ID              int64
+	DateLong        string
+	Values          map[string]string
+	Energy          int
+	Sleep           string
+	ShowBed         bool
+	Stale           bool
+	HasTrain        bool
+	HasTrainDetails bool
+	TrainStats      string
+	TrainTypes      []string
+	TrainChips      []string
+	PrevID          int64
+	NextID          int64
 }
 
 var energyOpts = []int{1, 2, 3, 4, 5}
@@ -51,10 +55,29 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 	}
 	v.Sleep = ru.Dur(sl)
 	v.Stale = d.BedAt == nil && s.opt.Now().Sub(d.WakeAt) > store.StaleAfter
+	v.HasTrain = d.HasTrain()
+	v.HasTrainDetails = d.TrainStart != nil || d.TrainMinutes != nil
+	ts, err := s.days(r).TrainStats(r.Context(), d.WakeAt)
+	if err != nil {
+		return nil, err
+	}
+	v.TrainStats = trainStatsText(ts)
 	if v.TrainTypes, err = s.days(r).TrainTypes(r.Context()); err != nil {
 		return nil, err
 	}
+	if len(v.TrainTypes) > 6 {
+		v.TrainChips = v.TrainTypes[:6]
+	} else {
+		v.TrainChips = v.TrainTypes
+	}
 	return v, nil
+}
+
+func trainStatsText(ts store.TrainStats) string {
+	if !ts.HasLast {
+		return "ещё не было"
+	}
+	return fmt.Sprintf("%s · за 7 дн: %d", ru.DaysAgo(ts.DaysAgo), ts.Last7)
 }
 
 func (s *Server) dayID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -76,11 +99,12 @@ func (s *Server) hm(t *time.Time) string {
 // --- Сегодня ---
 
 type todayData struct {
-	Day      *dayView
-	Energies []int
-	LastID   int64
-	LastDate string
-	LastBed  string
+	Day        *dayView
+	Energies   []int
+	LastID     int64
+	LastDate   string
+	LastBed    string
+	TrainStats string
 }
 
 func (s *Server) today(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +124,9 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 		data.LastID = latest.ID
 		data.LastDate = ru.DateLong(latest.WakeAt.In(s.loc))
 		data.LastBed = s.hm(latest.BedAt)
+		if ts, err := s.days(r).TrainStats(ctx, s.opt.Now()); err == nil && ts.HasLast {
+			data.TrainStats = trainStatsText(ts)
+		}
 	}
 	s.render(w, http.StatusOK, "today.html", page{Title: "Сегодня", Active: "today", Data: data})
 }
@@ -221,7 +248,14 @@ func (s *Server) saveField(w http.ResponseWriter, r *http.Request) {
 	}
 	f, _ := store.FieldByName(name)
 	sl, _ := s.days(r).SleepBefore(r.Context(), d)
-	reply(http.StatusOK, map[string]any{"ok": true, "value": f.Get(d, s.loc), "sleep": ru.Dur(sl)})
+	ts, _ := s.days(r).TrainStats(r.Context(), d.WakeAt)
+	reply(http.StatusOK, map[string]any{
+		"ok":          true,
+		"value":       f.Get(d, s.loc),
+		"sleep":       ru.Dur(sl),
+		"train_stats": trainStatsText(ts),
+		"has_train":   d.HasTrain(),
+	})
 }
 
 func (s *Server) deleteDay(w http.ResponseWriter, r *http.Request) {

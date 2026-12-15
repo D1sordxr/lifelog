@@ -144,6 +144,35 @@ form.day > .row { margin: 18px 0; }
 }
 .energy button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
 
+.train-box {
+  background: var(--field); border: 1px solid var(--line); border-radius: 10px; margin: 18px 0;
+}
+.train-bar {
+  list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 12px 14px; min-height: 50px; cursor: pointer; user-select: none; -webkit-user-select: none;
+}
+.train-bar::-webkit-details-marker { display: none; }
+.train-title { font-weight: 500; white-space: nowrap; }
+.train-title::before { content: "+ "; color: var(--accent); font-weight: 600; }
+.train-box[open] > .train-bar .train-title::before { content: "− "; }
+.train-bar [data-train-stats] { text-align: right; }
+.train-body { padding: 2px 14px 14px; border-top: 1px solid var(--line); }
+.train-body .field { margin: 12px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chip {
+  min-height: 40px; padding: 6px 14px; border: 0; border-radius: 999px;
+  background: var(--btn); color: var(--text); font: inherit; font-size: 15px;
+  cursor: pointer; touch-action: manipulation; -webkit-appearance: none;
+}
+.chip:active { background: var(--btn-press); }
+.chip[aria-pressed=true] { background: var(--accent); color: var(--accent-text); }
+.train-more { margin-top: 8px; }
+.train-more > summary {
+  color: var(--muted); font-size: 15px; cursor: pointer; padding: 6px 0;
+  user-select: none; -webkit-user-select: none;
+}
+.small-link { font-size: 15px; padding: 10px 0 0; }
+
 .hello { padding: 24px 0 8px; text-align: center; }
 .hello .btn { margin: 20px 0 10px; }
 

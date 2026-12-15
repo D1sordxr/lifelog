@@ -16,6 +16,7 @@
   <div class="hello">
     {{if .LastID}}
     <p class="muted">Последний день — <a href="/days/{{.LastID}}">{{.LastDate}}</a>, отбой в {{.LastBed}}.</p>
+    {{if .TrainStats}}<p class="muted small">Тренировка: {{.TrainStats}}</p>{{end}}
     {{else}}
     <p class="muted">Записей пока нет.</p>
     {{end}}

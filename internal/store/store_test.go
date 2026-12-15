@@ -382,3 +382,61 @@ func TestConcurrentBackupPublication(t *testing.T) {
 		t.Fatalf("дневная копия: создано %d, файлов %d, ошибка %v", created, len(files), err)
 	}
 }
+
+func TestTrainStats(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	u1 := s.For(OwnerID)
+
+	st, err := u1.TrainStats(ctx, lt("2026-12-15 12:00"))
+	if err != nil || st.HasLast || st.Last7 != 0 {
+		t.Fatalf("пустая база: %+v %v", st, err)
+	}
+
+	// Тренировки: 08.12 (за пределами окна 7 дней для 15.12), 09.12 (граница окна, 01:00 UTC+4 = 08.12 UTC),
+	// 13.12 (только train_minutes без типа), и чужой пользователь 14.12.
+	d08, _ := u1.Wake(ctx, lt("2026-12-08 14:00"))
+	u1.SetField(ctx, d08.ID, "train_type", "ноги")
+	d09, _ := u1.Wake(ctx, lt("2026-12-09 01:00"))
+	u1.SetField(ctx, d09.ID, "train_type", "руки")
+	d13, _ := u1.Wake(ctx, lt("2026-12-13 13:00"))
+	u1.SetField(ctx, d13.ID, "train_minutes", "30")
+	// День без тренировки — не должен учитываться.
+	u1.Wake(ctx, lt("2026-12-14 12:00"))
+	// Будущая тренировка — не должна учитываться при запросе на 15.12.
+	d16, _ := u1.Wake(ctx, lt("2026-12-16 12:00"))
+	u1.SetField(ctx, d16.ID, "train_type", "будущее")
+	// Другой пользователь — не должен влиять.
+	u2, err := s.TelegramUser(ctx, 222, "other", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDay, _ := s.For(u2.ID).Wake(ctx, lt("2026-12-14 12:00"))
+	s.For(u2.ID).SetField(ctx, otherDay.ID, "train_type", "чужая")
+
+	st, err = u1.TrainStats(ctx, lt("2026-12-15 23:00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasLast || st.DaysAgo != 2 || st.Last7 != 2 {
+		t.Fatalf("15.12: want HasLast=true DaysAgo=2 Last7=2, got %+v", st)
+	}
+
+	// На дату 13.12 (день самой тренировки): DaysAgo=0, в окне [07.12..13.12] все 3 тренировки (08, 09, 13).
+	st, err = u1.TrainStats(ctx, lt("2026-12-13 23:00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasLast || st.DaysAgo != 0 || st.Last7 != 3 {
+		t.Fatalf("13.12: want HasLast=true DaysAgo=0 Last7=3, got %+v", st)
+	}
+
+	// Спустя 7 дней без тренировок после 16.12 (на 23.12): 7 дней назад, в скользящем окне [17.12..23.12] — 0.
+	st, err = u1.TrainStats(ctx, lt("2026-12-23 10:00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasLast || st.DaysAgo != 7 || st.Last7 != 0 || st.LastType != "будущее" {
+		t.Fatalf("23.12: want HasLast=true DaysAgo=7 Last7=0, got %+v", st)
+	}
+}

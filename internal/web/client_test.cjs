@@ -207,3 +207,75 @@ test("кнопки энергии сохраняют значение и сни�
   assert.equal(buttons[1].getAttribute("aria-pressed"), "false");
   assert.deepEqual(sent, [["/days/7/field", "energy", "4"], ["/days/7/field", "energy", ""]]);
 });
+
+test("чипы тренировки и очистка блока обновляют сводку и поля", async () => {
+  const sessionStorage = memoryStorage();
+  const sent = [];
+  const trainType = { name: "train_type", type: "text", value: "", closest: () => null, addEventListener() {} };
+  const trainStart = { name: "train_start", type: "datetime-local", value: "", closest: () => null };
+  const trainMin = { name: "train_minutes", type: "number", value: "30", closest: () => null };
+  const stats = { textContent: "2 дня назад · за 7 дн: 1" };
+  let clearClick;
+  const clearBtn = { hidden: true, addEventListener: (e, fn) => { if (e === "click") clearClick = fn; } };
+  let chipClick;
+  const chipAttrs = { "aria-pressed": "false" };
+  const chip = {
+    dataset: { trainChip: "ноги" },
+    addEventListener: (e, fn) => { if (e === "click") chipClick = fn; },
+    setAttribute: (k, v) => { chipAttrs[k] = v; },
+    getAttribute: (k) => chipAttrs[k]
+  };
+  const elements = [trainType, trainStart, trainMin];
+  elements.train_type = trainType;
+  elements.train_start = trainStart;
+  elements.train_minutes = trainMin;
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements,
+    addEventListener() {},
+    querySelector: (s) => s === "[data-train-stats]" ? stats : s === "[data-clear-train]" ? clearBtn : null,
+    querySelectorAll: (s) => s === "[data-train-chip]" ? [chip] : []
+  };
+  runScript("app.js", {
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (s) => s === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage, setTimeout: () => 1, clearTimeout() {},
+    fetch: async (url, { body }) => {
+      const name = body.get("name"), val = body.get("value");
+      sent.push([name, val]);
+      const hasTrain = val !== "" || (name === "train_type" && trainMin.value !== "");
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          value: val,
+          train_stats: hasTrain ? "сегодня · за 7 дн: 2" : "2 дня назад · за 7 дн: 1",
+          has_train: hasTrain
+        })
+      };
+    }
+  });
+  await tick();
+
+  chipClick();
+  await tick();
+  assert.equal(trainType.value, "ноги");
+  assert.equal(chip.getAttribute("aria-pressed"), "true");
+  assert.equal(stats.textContent, "сегодня · за 7 дн: 2");
+  assert.equal(clearBtn.hidden, false);
+
+  clearClick();
+  await tick();
+  await tick();
+  assert.equal(trainType.value, "");
+  assert.equal(trainMin.value, "");
+  assert.equal(chip.getAttribute("aria-pressed"), "false");
+  assert.equal(clearBtn.hidden, true);
+  assert.equal(stats.textContent, "2 дня назад · за 7 дн: 1");
+  assert.deepEqual(sent, [["train_type", "ноги"], ["train_type", ""], ["train_minutes", ""]]);
+});

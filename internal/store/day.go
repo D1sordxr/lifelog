@@ -67,6 +67,21 @@ func WithSleep(prev *Day, days []Day) []Entry {
 // LocalDate — дата дня (локальная дата подъёма) в формате 2006-01-02.
 func (d *Day) LocalDate(loc *time.Location) string { return d.WakeAt.In(loc).Format("2006-01-02") }
 
+// HasTrain — отмечена ли тренировка в этот день.
+func (d *Day) HasTrain() bool {
+	return d.TrainType != "" || d.TrainMinutes != nil || d.TrainStart != nil
+}
+
+// TrainStats — сводка по тренировкам на дату asOf (в часовом поясе хранилища).
+type TrainStats struct {
+	HasLast  bool   // есть ли тренировка в день asOf или раньше
+	DaysAgo  int    // календарных дней с последней тренировки (0 = сегодня)
+	LastType string // тип последней тренировки, если указан
+	Last7    int    // тренировок за скользящие 7 календарных дней [asOf-6д, asOf]
+}
+
+const hasTrainSQL = `(COALESCE(train_type, '') <> '' OR train_minutes IS NOT NULL OR train_start IS NOT NULL)`
+
 const dayCols = `id, wake_at, bed_at, train_start, train_minutes, train_type, energy, report, created_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
@@ -386,6 +401,47 @@ func (d *Days) TrainTypes(ctx context.Context) ([]string, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// TrainStats — дней с последней тренировки и число тренировок за последние 7 календарных дней
+// (включая дату asOf: интервал [asOf-6д, asOf]).
+func (d *Days) TrainStats(ctx context.Context, asOf time.Time) (TrainStats, error) {
+	var st TrainStats
+	loc := d.s.loc
+	ref := asOf.In(loc)
+	dayStart := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, loc)
+	end := dayStart.AddDate(0, 0, 1)
+	weekStart := dayStart.AddDate(0, 0, -6)
+
+	var (
+		wake     nullTime
+		lastType sql.NullString
+	)
+	err := d.s.db.QueryRowContext(ctx, `SELECT wake_at, train_type FROM days
+		WHERE user_id = ? AND wake_at < ? AND `+hasTrainSQL+`
+		ORDER BY wake_at DESC, id DESC LIMIT 1`, d.uid, fmtTime(end)).Scan(&wake, &lastType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if wake.t != nil {
+		st.HasLast = true
+		st.LastType = lastType.String
+		lastLocal := wake.t.In(loc)
+		refDate := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, time.UTC)
+		lastDate := time.Date(lastLocal.Year(), lastLocal.Month(), lastLocal.Day(), 0, 0, 0, 0, time.UTC)
+		if days := int(refDate.Sub(lastDate) / (24 * time.Hour)); days > 0 {
+			st.DaysAgo = days
+		}
+	}
+	if err := d.s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM days
+		WHERE user_id = ? AND wake_at >= ? AND wake_at < ? AND `+hasTrainSQL,
+		d.uid, fmtTime(weekStart), fmtTime(end)).Scan(&st.Last7); err != nil {
+		return st, err
+	}
+	return st, nil
 }
 
 // DayBounds — UTC-границы локальной даты date (2006-01-02): [начало, начало следующей).

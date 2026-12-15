@@ -36,3 +36,23 @@ func Dur(d *time.Duration) string {
 	m := int(d.Round(time.Minute) / time.Minute)
 	return fmt.Sprintf("%d:%02d", m/60, m%60)
 }
+
+// DaysAgo — сколько дней назад: «сегодня», «вчера», «2 дня назад», «5 дней назад».
+func DaysAgo(n int) string {
+	switch {
+	case n <= 0:
+		return "сегодня"
+	case n == 1:
+		return "вчера"
+	}
+	mod100 := n % 100
+	mod10 := n % 10
+	switch {
+	case mod10 == 1 && mod100 != 11:
+		return fmt.Sprintf("%d день назад", n)
+	case mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14):
+		return fmt.Sprintf("%d дня назад", n)
+	default:
+		return fmt.Sprintf("%d дней назад", n)
+	}
+}

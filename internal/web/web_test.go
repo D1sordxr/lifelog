@@ -136,3 +136,53 @@ func TestBasicAuth(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+func TestWorkoutBlockAndStats(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.now = time.Date(2026, 12, 8, 12, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+
+	// Без тренировки блок свёрнут.
+	_, body := e.do("GET", "/", nil)
+	if !strings.Contains(body, `<details class="train-box">`) || !strings.Contains(body, "ещё не было") {
+		t.Fatalf("expected collapsed train block:\n%s", body)
+	}
+
+	// Отмечаем тренировку → JSON возвращает обновлённую сводку.
+	code, respBody := e.do("POST", "/days/1/field", url.Values{"name": {"train_type"}, "value": {"ноги"}})
+	var j map[string]any
+	json.Unmarshal([]byte(respBody), &j)
+	if code != 200 || j["train_stats"] != "сегодня · за 7 дн: 1" || j["has_train"] != true {
+		t.Fatalf("train_type response: %d %s", code, respBody)
+	}
+
+	// На странице блок теперь раскрыт, есть чип «ноги».
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, `<details class="train-box" open>`) || !strings.Contains(body, `data-train-chip="ноги"`) {
+		t.Fatalf("expected open train block with chip:\n%s", body)
+	}
+
+	// Закрываем день 08.12 и открываем 09.12 → вчера, за 7 дн: 1, блок снова свёрнут.
+	e.now = time.Date(2026, 12, 8, 23, 30, 0, 0, tz)
+	e.do("POST", "/days/1/bed", url.Values{})
+	e.now = time.Date(2026, 12, 9, 10, 0, 0, 0, tz)
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, "Тренировка: вчера · за 7 дн: 1") {
+		t.Fatalf("wake screen stats:\n%s", body)
+	}
+	e.do("POST", "/wake", url.Values{})
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, `<details class="train-box">`) || !strings.Contains(body, "вчера · за 7 дн: 1") {
+		t.Fatalf("next day stats:\n%s", body)
+	}
+
+	// Через 7 дней (15.12): скользящее окно [09.12..15.12] уже не включает 08.12 → за 7 дн: 0.
+	e.now = time.Date(2026, 12, 9, 23, 0, 0, 0, tz)
+	e.do("POST", "/days/2/bed", url.Values{})
+	e.now = time.Date(2026, 12, 15, 11, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, "7 дней назад · за 7 дн: 0") {
+		t.Fatalf("rolling 7-day window:\n%s", body)
+	}
+}

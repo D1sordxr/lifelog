@@ -15,25 +15,41 @@
   {{end}}
   <p class="muted small">Сон перед этим днём: <b data-sleep>{{.Day.Sleep}}</b></p>
 
-  <h2>Тренировка</h2>
-  <div class="field">
-    <label for="train_start">Начало <span class="st" aria-live="polite"></span></label>
-    <div class="row">
-      <input type="datetime-local" id="train_start" name="train_start" value="{{$v.train_start}}">
-      <button type="button" class="btn small" data-now="train_start">сейчас</button>
+  <details class="train-box"{{if .Day.HasTrain}} open{{end}}>
+    <summary class="train-bar">
+      <span class="train-title">Тренировка</span>
+      <span class="muted small" data-train-stats>{{.Day.TrainStats}}</span>
+    </summary>
+    <div class="train-body">
+      {{if .Day.TrainChips}}
+      <div class="chips" role="group" aria-label="Недавние типы тренировок">
+        {{range .Day.TrainChips}}<button type="button" class="chip" data-train-chip="{{.}}" aria-pressed="{{if eq . $v.train_type}}true{{else}}false{{end}}">{{.}}</button>{{end}}
+      </div>
+      {{end}}
+      <div class="field">
+        <label for="train_type">Тип <span class="st" aria-live="polite"></span></label>
+        <input type="text" id="train_type" name="train_type" value="{{$v.train_type}}" list="train-types" autocomplete="off" autocapitalize="none" maxlength="100" placeholder="ноги, default…">
+      </div>
+      <datalist id="train-types">{{range .Day.TrainTypes}}<option value="{{.}}">{{end}}</datalist>
+
+      <details class="train-more"{{if .Day.HasTrainDetails}} open{{end}}>
+        <summary>Время и длительность</summary>
+        <div class="field">
+          <label for="train_start">Начало <span class="st" aria-live="polite"></span></label>
+          <div class="row">
+            <input type="datetime-local" id="train_start" name="train_start" value="{{$v.train_start}}">
+            <button type="button" class="btn small" data-now="train_start">сейчас</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="train_minutes">Минут <span class="st" aria-live="polite"></span></label>
+          <input type="number" id="train_minutes" name="train_minutes" value="{{$v.train_minutes}}" inputmode="numeric" min="0" max="1440" step="1">
+        </div>
+      </details>
+
+      <button type="button" class="link danger small-link" data-clear-train{{if not .Day.HasTrain}} hidden{{end}}>Убрать тренировку</button>
     </div>
-  </div>
-  <div class="row">
-    <div class="field">
-      <label for="train_minutes">Минут <span class="st" aria-live="polite"></span></label>
-      <input type="number" id="train_minutes" name="train_minutes" value="{{$v.train_minutes}}" inputmode="numeric" min="0" max="1440" step="1">
-    </div>
-    <div class="field grow">
-      <label for="train_type">Тип <span class="st" aria-live="polite"></span></label>
-      <input type="text" id="train_type" name="train_type" value="{{$v.train_type}}" list="train-types" autocomplete="off" autocapitalize="none" maxlength="100">
-    </div>
-  </div>
-  <datalist id="train-types">{{range .Day.TrainTypes}}<option value="{{.}}">{{end}}</datalist>
+  </details>
 
   <div class="field">
     <span class="lbl">Энергия <span class="st" aria-live="polite"></span></span>

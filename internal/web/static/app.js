@@ -46,7 +46,7 @@
     function save(name, keepalive) {
       clearTimeout(timers[name]);
       delete timers[name];
-      if (sending[name] || !pending[name]) return;
+      if (sending[name] || !pending[name]) return Promise.resolve();
       var entry = pending[name];
       delete pending[name];
       sending[name] = true;
@@ -54,7 +54,7 @@
       var st = statusFor(el);
       flash(st, "сохраняю…");
       var body = new URLSearchParams({ name: name, value: entry.value });
-      fetch(url, { method: "POST", body: body, credentials: "same-origin", keepalive: keepalive })
+      return fetch(url, { method: "POST", body: body, credentials: "same-origin", keepalive: keepalive })
         .then(function (r) {
           return r.json().then(function (j) {
             if (!r.ok) {
@@ -69,8 +69,13 @@
           try { if (sessionStorage.getItem(key) === entry.draft) sessionStorage.removeItem(key); } catch (e) {}
           if (pending[name]) return;
           if (el.type === "hidden" || entry.value === "now" || document.activeElement !== el) el.value = j.value;
+          if (name === "train_type") showTrainChip(j.value);
           var s = form.querySelector("[data-sleep]");
           if (s && j.sleep) s.textContent = j.sleep;
+          var ts = form.querySelector("[data-train-stats]");
+          if (ts && j.train_stats !== undefined) ts.textContent = j.train_stats;
+          var ct = form.querySelector("[data-clear-train]");
+          if (ct && j.has_train !== undefined) ct.hidden = !j.has_train;
           flash(st, "сохранено", "ok");
         })
         .catch(function (e) { flash(st, "ошибка: " + e.message, "err"); })
@@ -82,12 +87,19 @@
 
     function saveValue(el, value) {
       stage(el, value);
-      save(el.name, false);
+      return save(el.name, false);
     }
 
     function showEnergy(value) {
       form.querySelectorAll("[data-energy]").forEach(function (button) {
         button.setAttribute("aria-pressed", String(button.dataset.energy === value));
+      });
+    }
+
+    function showTrainChip(value) {
+      var trimmed = (value || "").trim();
+      form.querySelectorAll("[data-train-chip]").forEach(function (button) {
+        button.setAttribute("aria-pressed", String(button.dataset.trainChip === trimmed));
       });
     }
 
@@ -100,6 +112,13 @@
         var value = JSON.parse(draft)[0];
         if (value !== "now") el.value = value;
         if (el.name === "energy") showEnergy(value);
+        if (el.name === "train_type") showTrainChip(value);
+        if ((el.name === "train_type" || el.name === "train_start" || el.name === "train_minutes") && value && el.closest) {
+          var inner = el.closest("details");
+          if (inner) inner.open = true;
+          var outer = inner && inner.parentElement && inner.parentElement.closest && inner.parentElement.closest("details");
+          if (outer) outer.open = true;
+        }
         pending[el.name] = { el: el, value: value, draft: draft };
         save(el.name, false);
       } catch (e) {}
@@ -128,6 +147,37 @@
     form.querySelectorAll("[data-now]").forEach(function (b) {
       b.addEventListener("click", function () { saveValue(form.elements[b.dataset.now], "now"); });
     });
+
+    // Быстрые чипы типов тренировки и очистка блока.
+    var trainType = form.elements.train_type;
+    if (trainType) {
+      trainType.addEventListener("input", function () { showTrainChip(trainType.value); });
+      form.querySelectorAll("[data-train-chip]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var v = trainType.value.trim() === b.dataset.trainChip ? "" : b.dataset.trainChip;
+          trainType.value = v;
+          showTrainChip(v);
+          saveValue(trainType, v);
+        });
+      });
+    }
+    var clearTrainBtn = form.querySelector("[data-clear-train]");
+    if (clearTrainBtn) {
+      clearTrainBtn.addEventListener("click", function () {
+        var chain = Promise.resolve();
+        ["train_type", "train_start", "train_minutes"].forEach(function (name) {
+          var el = form.elements[name];
+          if (!el) return;
+          var had = el.value !== "" || pending[name];
+          el.value = "";
+          if (name === "train_type") showTrainChip("");
+          if (had) {
+            stage(el, "");
+            chain = chain.then(function () { return save(name, false); });
+          }
+        });
+      });
+    }
 
     // Энергия: повторное нажатие снимает выбор.
     var energy = form.elements.energy;
