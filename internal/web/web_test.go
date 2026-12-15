@@ -61,14 +61,14 @@ func (e *env) do(method, path string, form url.Values) (int, string) {
 func TestDayFlow(t *testing.T) {
 	e := newEnv(t, Options{})
 
-	if code, body := e.do("GET", "/", nil); code != 200 || !strings.Contains(body, "Встал сейчас") || strings.Contains(body, "Лёг сейчас") {
+	if code, body := e.do("GET", "/", nil); code != 200 || !strings.Contains(body, "Подъём сейчас") || strings.Contains(body, "Отбой сейчас") {
 		t.Fatalf("empty today: %d", code)
 	}
 	if code, _ := e.do("POST", "/wake", url.Values{}); code != http.StatusSeeOther {
 		t.Fatalf("wake: %d", code)
 	}
 	code, body := e.do("GET", "/", nil)
-	if code != 200 || !strings.Contains(body, "Лёг сейчас") || !strings.Contains(body, `value="2026-11-18T07:30"`) {
+	if code != 200 || !strings.Contains(body, "Отбой сейчас") || !strings.Contains(body, `value="2026-11-18T07:30"`) {
 		t.Fatalf("today after wake: %d\n%s", code, body)
 	}
 
@@ -90,7 +90,7 @@ func TestDayFlow(t *testing.T) {
 	if code, _ := e.do("POST", "/days/1/bed", url.Values{}); code != http.StatusSeeOther {
 		t.Fatalf("bed: %d", code)
 	}
-	if _, body = e.do("GET", "/", nil); !strings.Contains(body, "Встал сейчас") || !strings.Contains(body, "00:45") {
+	if _, body = e.do("GET", "/", nil); !strings.Contains(body, "Подъём сейчас") || !strings.Contains(body, "00:45") {
 		t.Fatalf("today after bed:\n%s", body)
 	}
 
@@ -239,7 +239,7 @@ func TestTodayErgonomicsAndBedtimeRecovery(t *testing.T) {
 		t.Fatalf("unbed: %d", code)
 	}
 	_, body = e.do("GET", "/", nil)
-	if !strings.Contains(body, "Лёг сейчас") {
+	if !strings.Contains(body, "Отбой сейчас") {
 		t.Fatalf("expected reopened day after unbed:\n%s", body)
 	}
 

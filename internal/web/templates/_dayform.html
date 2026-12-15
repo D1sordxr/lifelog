@@ -58,7 +58,7 @@
       {{end}}
       <div class="field">
         <label for="train_type">Тип <span class="st" aria-live="polite"></span></label>
-        <input type="text" id="train_type" name="train_type" value="{{$v.train_type}}" list="train-types" autocomplete="off" autocapitalize="none" maxlength="100" placeholder="ноги, default…">
+        <input type="text" id="train_type" name="train_type" value="{{$v.train_type}}" list="train-types" autocomplete="off" autocapitalize="none" maxlength="100" placeholder="бег, силовая, йога…">
       </div>
       <datalist id="train-types">{{range .Day.TrainTypes}}<option value="{{.}}">{{end}}</datalist>
 

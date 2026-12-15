@@ -140,7 +140,7 @@ func TestTelegramAuth(t *testing.T) {
 
 	// Без входа: страница входа, API закрыт, статика открыта.
 	if resp, body := e.req("GET", "/", "", nil, nil); resp.StatusCode != 200 || !strings.Contains(body, "auth.js") ||
-		!strings.Contains(body, "telegram-web-app.js") || strings.Contains(body, "Встал сейчас") {
+		!strings.Contains(body, "telegram-web-app.js") || strings.Contains(body, "Подъём сейчас") {
 		t.Fatalf("anonymous /: %d", resp.StatusCode)
 	}
 	for _, p := range []string{"/wake", "/days/1/field"} {
@@ -174,12 +174,12 @@ func TestTelegramAuth(t *testing.T) {
 		t.Fatalf("owner wake: %d", resp.StatusCode)
 	}
 	e.req("POST", "/days/1/field", owner, url.Values{"name": {"report"}, "value": {"секрет владельца"}}, nil)
-	if _, body := e.req("GET", "/", owner, nil, nil); !strings.Contains(body, "Лёг сейчас") {
+	if _, body := e.req("GET", "/", owner, nil, nil); !strings.Contains(body, "Отбой сейчас") {
 		t.Fatal("owner today")
 	}
 
 	tester := e.login(222, "Tester")
-	if _, body := e.req("GET", "/", tester, nil, nil); !strings.Contains(body, "Встал сейчас") || strings.Contains(body, "Лёг сейчас") {
+	if _, body := e.req("GET", "/", tester, nil, nil); !strings.Contains(body, "Подъём сейчас") || strings.Contains(body, "Отбой сейчас") {
 		t.Error("tester must have own empty journal")
 	}
 	if resp, _ := e.req("GET", "/days/1", tester, nil, nil); resp.StatusCode != 404 {
@@ -238,7 +238,7 @@ func TestTelegramAuth(t *testing.T) {
 	if _, body := e.req("GET", "/", tester, nil, nil); !strings.Contains(body, "auth.js") {
 		t.Error("revoked tester still has access")
 	}
-	if _, body := e.req("GET", "/", owner, nil, nil); !strings.Contains(body, "Лёг сейчас") {
+	if _, body := e.req("GET", "/", owner, nil, nil); !strings.Contains(body, "Отбой сейчас") {
 		t.Error("owner lost access")
 	}
 
@@ -270,7 +270,7 @@ func TestPINGate(t *testing.T) {
 	}
 	resp, _ := e.req("POST", "/pin", sess, url.Values{"pin": {testPIN}, "pin2": {testPIN}}, nil)
 	unlocked := sess + "; " + unlockCookie + "=" + cookieOf(resp, unlockCookie)
-	if _, body := e.req("GET", "/", unlocked, nil, nil); !strings.Contains(body, "Встал сейчас") || !strings.Contains(body, "Заблокировать") {
+	if _, body := e.req("GET", "/", unlocked, nil, nil); !strings.Contains(body, "Подъём сейчас") || !strings.Contains(body, "Заблокировать") {
 		t.Fatal("unlocked app expected")
 	}
 
@@ -320,7 +320,7 @@ func TestPINGate(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		e.now = e.now.Add(8 * time.Minute)
 		resp, body := e.req("GET", "/", unlocked, nil, nil)
-		if !strings.Contains(body, "Встал сейчас") {
+		if !strings.Contains(body, "Подъём сейчас") {
 			t.Fatalf("activity %d should keep unlocked", i)
 		}
 		unlocked = sess + "; " + unlockCookie + "=" + cookieOf(resp, unlockCookie)
