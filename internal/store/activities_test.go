@@ -125,4 +125,40 @@ func TestActivitiesCatalogToggleAndRolling7(t *testing.T) {
 	if err := s.For(u2.ID).SetActivityArchived(ctx, jp.ID, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other user archived owner activity: %v", err)
 	}
+	if err := s.For(u2.ID).RenameActivity(ctx, jp.ID, "Чужое"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other user renamed owner activity: %v", err)
+	}
+	if err := s.For(u2.ID).DeleteActivity(ctx, jp.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other user deleted owner activity: %v", err)
+	}
+
+	// Переименование обновляет имя и сохраняет историю; дубликаты запрещены.
+	if err := u1.RenameActivity(ctx, lc.ID, "японский"); err == nil {
+		t.Fatal("rename to existing name should fail")
+	}
+	if err := u1.RenameActivity(ctx, lc.ID, "Алгоритмы"); err != nil {
+		t.Fatalf("rename lc: %v", err)
+	}
+	entries, _ = u1.Range(ctx, zeroT, zeroT)
+	if !slices.Equal(entries[2].Activities, []string{"Алгоритмы"}) {
+		t.Fatalf("history should reflect renamed activity: %v", entries[2].Activities)
+	}
+
+	// Удалить активность с отметками нельзя, а неиспользуемую — можно.
+	if err := u1.DeleteActivity(ctx, lc.ID); err == nil {
+		t.Fatal("deleting activity with marks should fail")
+	}
+	unused, err := u1.AddActivity(ctx, "Временная")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u1.DeleteActivity(ctx, unused.ID); err != nil {
+		t.Fatalf("delete unused: %v", err)
+	}
+	all, _ := u1.Activities(ctx, true)
+	for _, a := range all {
+		if a.ID == unused.ID {
+			t.Fatal("deleted activity still exists")
+		}
+	}
 }

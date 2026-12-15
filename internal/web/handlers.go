@@ -552,24 +552,56 @@ func (s *Server) restoreActivity(w http.ResponseWriter, r *http.Request) {
 	s.setActivityArchived(w, r, false)
 }
 
+func (s *Server) renameActivity(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.days(r).RenameActivity(r.Context(), id, r.PostForm.Get("name")); err != nil {
+		s.activityInputOrFail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
+}
+
+func (s *Server) deleteActivity(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.days(r).DeleteActivity(r.Context(), id); err != nil {
+		s.activityInputOrFail(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)
+}
+
+func (s *Server) activityInputOrFail(w http.ResponseWriter, r *http.Request, err error) {
+	var ie *store.InputError
+	if errors.As(err, &ie) {
+		d, lerr := s.loadDataPage(r)
+		if lerr != nil {
+			s.fail(w, lerr)
+			return
+		}
+		d.ActivityError = err.Error()
+		s.render(w, http.StatusBadRequest, "data.html", page{Title: "Данные", Active: "data", Data: d})
+		return
+	}
+	s.inputOrFail(w, err)
+}
+
 func (s *Server) setActivityArchived(w http.ResponseWriter, r *http.Request, archived bool) {
 	id, ok := s.dayID(w, r)
 	if !ok {
 		return
 	}
 	if err := s.days(r).SetActivityArchived(r.Context(), id, archived); err != nil {
-		var ie *store.InputError
-		if errors.As(err, &ie) {
-			d, lerr := s.loadDataPage(r)
-			if lerr != nil {
-				s.fail(w, lerr)
-				return
-			}
-			d.ActivityError = err.Error()
-			s.render(w, http.StatusBadRequest, "data.html", page{Title: "Данные", Active: "data", Data: d})
-			return
-		}
-		s.inputOrFail(w, err)
+		s.activityInputOrFail(w, r, err)
 		return
 	}
 	http.Redirect(w, r, "/data#activities", http.StatusSeeOther)

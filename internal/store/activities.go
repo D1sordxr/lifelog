@@ -16,6 +16,7 @@ type Activity struct {
 	SortOrder  int
 	ArchivedAt *time.Time
 	CreatedAt  time.Time
+	Used       int // сколько дней отмечено этой активностью
 }
 
 // ActivityStatus — состояние активности для конкретного дня.
@@ -47,11 +48,13 @@ func (d *Days) Activities(ctx context.Context, includeArchived bool) ([]Activity
 }
 
 func (d *Days) activities(ctx context.Context, q querier, includeArchived bool) ([]Activity, error) {
-	query := `SELECT id, name, sort_order, archived_at, created_at FROM activities WHERE user_id = ?`
+	query := `SELECT a.id, a.name, a.sort_order, a.archived_at, a.created_at,
+		(SELECT COUNT(*) FROM day_activities da WHERE da.activity_id = a.id)
+		FROM activities a WHERE a.user_id = ?`
 	if !includeArchived {
-		query += ` AND archived_at IS NULL`
+		query += ` AND a.archived_at IS NULL`
 	}
-	query += ` ORDER BY archived_at IS NOT NULL, sort_order ASC, id ASC`
+	query += ` ORDER BY a.archived_at IS NOT NULL, a.sort_order ASC, a.id ASC`
 	rows, err := q.QueryContext(ctx, query, d.uid)
 	if err != nil {
 		return nil, err
@@ -64,7 +67,7 @@ func (d *Days) activities(ctx context.Context, q querier, includeArchived bool) 
 			archived nullTime
 			created  nullTime
 		)
-		if err := rows.Scan(&a.ID, &a.Name, &a.SortOrder, &archived, &created); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.SortOrder, &archived, &created, &a.Used); err != nil {
 			return nil, err
 		}
 		a.ArchivedAt = archived.t
@@ -231,6 +234,69 @@ func (d *Days) MoveActivity(ctx context.Context, id int64, delta int) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE activities SET sort_order = ? WHERE id = ? AND user_id = ?`, i, a.ID, d.uid); err != nil {
 			return err
 		}
+	}
+	return tx.Commit()
+}
+
+// RenameActivity переименовывает активность; отметки в истории сохраняются по id.
+func (d *Days) RenameActivity(ctx context.Context, id int64, name string) error {
+	clean, err := cleanActivityName(name)
+	if err != nil {
+		return &InputError{err}
+	}
+	tx, err := d.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	all, err := d.activities(ctx, tx, true)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, a := range all {
+		if a.ID == id {
+			found = true
+			continue
+		}
+		if strings.EqualFold(a.Name, clean) {
+			return &InputError{errors.New("активность с таким названием уже есть")}
+		}
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE activities SET name = ? WHERE id = ? AND user_id = ?`, clean, id, d.uid); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteActivity удаляет активность только если по ней ещё нет ни одной отметки.
+func (d *Days) DeleteActivity(ctx context.Context, id int64) error {
+	tx, err := d.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM activities WHERE id = ? AND user_id = ?`, id, d.uid).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		return ErrNotFound
+	}
+	var used int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM day_activities WHERE activity_id = ?`, id).Scan(&used); err != nil {
+		return err
+	}
+	if used > 0 {
+		return &InputError{errors.New("у активности уже есть отметки — убери её в архив")}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM activities WHERE id = ? AND user_id = ?`, id, d.uid); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

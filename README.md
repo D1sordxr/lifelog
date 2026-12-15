@@ -27,7 +27,7 @@ Telegram Mini App; доступ можно ограничить своей се�
 | `POST /days/{id}/activity` | переключение личной активности дня (`activity_id`) → JSON |
 | `POST /days/{id}/bed` | отбой «сейчас» |
 | `POST /days/{id}/unbed` | снять отбой с последнего дня («ещё не сплю») |
-| `POST /activities` | добавить активность в справочник; `/activities/{id}/{move,archive,restore}` |
+| `POST /activities` | добавить активность в справочник; `/activities/{id}/{move,rename,archive,restore,delete}` |
 | `POST /auth/telegram` | вход из Telegram Mini App (`init_data`) |
 | `GET /healthz` | проверка живости |
 

@@ -319,4 +319,26 @@ func TestActivitiesFlow(t *testing.T) {
 	if _, body = e.do("GET", "/", nil); !strings.Contains(body, `data-activity="1"`) {
 		t.Fatalf("restored activity should reappear:\n%s", body)
 	}
+
+	// Переименование и безопасное удаление.
+	if code, _ := e.do("POST", "/activities/2/rename", url.Values{"name": {"Алгоритмы"}}); code != http.StatusSeeOther {
+		t.Fatalf("rename: %d", code)
+	}
+	if _, body = e.do("GET", "/", nil); !strings.Contains(body, "Алгоритмы") {
+		t.Fatalf("renamed activity missing on today:\n%s", body)
+	}
+	// У активности 2 есть отметка → удалить нельзя, в /data показывается «В архив».
+	if code, errBody := e.do("POST", "/activities/2/delete", url.Values{}); code != http.StatusBadRequest || !strings.Contains(errBody, "в архив") {
+		t.Fatalf("delete used activity: %d %s", code, errBody)
+	}
+	// У активности 1 отметок нет → в /data есть кнопка «Удалить», и удаление проходит.
+	if _, dataBody := e.do("GET", "/data", nil); !strings.Contains(dataBody, `/activities/1/delete`) || !strings.Contains(dataBody, `/activities/2/archive`) {
+		t.Fatalf("data page buttons:\n%s", dataBody)
+	}
+	if code, _ := e.do("POST", "/activities/1/delete", url.Values{}); code != http.StatusSeeOther {
+		t.Fatalf("delete unused: %d", code)
+	}
+	if _, dataBody := e.do("GET", "/data", nil); strings.Contains(dataBody, `/activities/1/`) || strings.Contains(dataBody, ">Японский<") {
+		t.Fatalf("deleted activity still on data page:\n%s", dataBody)
+	}
 }

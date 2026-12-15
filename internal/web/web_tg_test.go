@@ -198,6 +198,12 @@ func TestTelegramAuth(t *testing.T) {
 	if resp, _ := e.req("POST", "/activities/1/archive", tester, url.Values{}, nil); resp.StatusCode != 404 {
 		t.Errorf("tester archives owner's activity: %d", resp.StatusCode)
 	}
+	if resp, _ := e.req("POST", "/activities/1/rename", tester, url.Values{"name": {"x"}}, nil); resp.StatusCode != 404 {
+		t.Errorf("tester renames owner's activity: %d", resp.StatusCode)
+	}
+	if resp, _ := e.req("POST", "/activities/1/delete", tester, url.Values{}, nil); resp.StatusCode != 404 {
+		t.Errorf("tester deletes owner's activity: %d", resp.StatusCode)
+	}
 	if _, body := e.req("GET", "/export.md", tester, nil, nil); strings.Contains(body, "секрет") {
 		t.Error("tester export leaks owner's data")
 	}

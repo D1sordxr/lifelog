@@ -18,21 +18,36 @@
   {{if .ActiveActivities}}
   <div class="act-list">
     {{range $i, $a := .ActiveActivities}}
-    <div class="act-row">
-      <span class="act-row-name">{{$a.Name}}</span>
-      <div class="act-actions">
-        <form method="post" action="/activities/{{$a.ID}}/move">
-          <input type="hidden" name="dir" value="up">
-          <button class="icon-btn" aria-label="Выше"{{if eq $i 0}} disabled{{end}}>↑</button>
-        </form>
-        <form method="post" action="/activities/{{$a.ID}}/move">
-          <input type="hidden" name="dir" value="down">
-          <button class="icon-btn" aria-label="Ниже"{{if eq $i $.LastActivityIdx}} disabled{{end}}>↓</button>
-        </form>
-        <form method="post" action="/activities/{{$a.ID}}/archive">
-          <button class="icon-btn muted">В архив</button>
-        </form>
+    <div class="act-item">
+      <div class="act-row">
+        <span class="act-row-name">{{$a.Name}}</span>
+        <div class="act-actions">
+          <form method="post" action="/activities/{{$a.ID}}/move">
+            <input type="hidden" name="dir" value="up">
+            <button class="icon-btn" aria-label="Выше"{{if eq $i 0}} disabled{{end}}>↑</button>
+          </form>
+          <form method="post" action="/activities/{{$a.ID}}/move">
+            <input type="hidden" name="dir" value="down">
+            <button class="icon-btn" aria-label="Ниже"{{if eq $i $.LastActivityIdx}} disabled{{end}}>↓</button>
+          </form>
+          {{if eq $a.Used 0}}
+          <form method="post" action="/activities/{{$a.ID}}/delete" data-confirm="Удалить активность «{{$a.Name}}»?">
+            <button class="icon-btn danger">Удалить</button>
+          </form>
+          {{else}}
+          <form method="post" action="/activities/{{$a.ID}}/archive">
+            <button class="icon-btn muted">В архив</button>
+          </form>
+          {{end}}
+        </div>
       </div>
+      <details class="act-rename">
+        <summary>переименовать</summary>
+        <form method="post" action="/activities/{{$a.ID}}/rename" class="row">
+          <input type="text" name="name" value="{{$a.Name}}" maxlength="40" autocomplete="off" required>
+          <button class="btn small">Сохранить</button>
+        </form>
+      </details>
     </div>
     {{end}}
   </div>
@@ -42,12 +57,19 @@
     <summary>В архиве ({{len .ArchivedActivities}})</summary>
     <div class="act-list">
       {{range .ArchivedActivities}}
-      <div class="act-row">
-        <span class="act-row-name muted">{{.Name}}</span>
-        <div class="act-actions">
-          <form method="post" action="/activities/{{.ID}}/restore">
-            <button class="icon-btn">Вернуть</button>
-          </form>
+      <div class="act-item">
+        <div class="act-row">
+          <span class="act-row-name muted">{{.Name}}</span>
+          <div class="act-actions">
+            <form method="post" action="/activities/{{.ID}}/restore">
+              <button class="icon-btn">Вернуть</button>
+            </form>
+            {{if eq .Used 0}}
+            <form method="post" action="/activities/{{.ID}}/delete" data-confirm="Удалить активность «{{.Name}}»?">
+              <button class="icon-btn danger">Удалить</button>
+            </form>
+            {{end}}
+          </div>
         </div>
       </div>
       {{end}}

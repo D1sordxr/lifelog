@@ -179,14 +179,18 @@ form.day > .row { margin: 18px 0; }
 
 .act-add { margin: 12px 0 14px; }
 .act-list { margin-top: 8px; }
-.act-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 8px 2px; border-bottom: 1px solid var(--line);
-}
-.act-row:last-child { border-bottom: 0; }
+.act-item { padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.act-item:last-child { border-bottom: 0; }
+.act-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .act-row-name { font-size: 16px; min-width: 0; overflow-wrap: anywhere; }
 .act-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .act-actions form { margin: 0; }
+.act-rename { margin-top: 4px; }
+.act-rename > summary {
+  color: var(--muted); font-size: 13px; cursor: pointer; display: inline-block;
+  user-select: none; -webkit-user-select: none;
+}
+.act-rename > form { margin-top: 8px; }
 .icon-btn {
   min-height: 36px; min-width: 36px; padding: 6px 10px; border: 0; border-radius: 8px;
   background: var(--btn); color: var(--text); font: inherit; font-size: 14px;
@@ -195,6 +199,7 @@ form.day > .row { margin: 18px 0; }
 .icon-btn:active { background: var(--btn-press); }
 .icon-btn:disabled { opacity: .35; cursor: default; }
 .icon-btn.muted { color: var(--muted); }
+.icon-btn.danger { color: var(--err); }
 .arch-box { margin-top: 12px; }
 .arch-box > summary {
   color: var(--muted); font-size: 15px; cursor: pointer; padding: 6px 0;
