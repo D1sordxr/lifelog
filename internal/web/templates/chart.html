@@ -4,13 +4,15 @@
     {{range .Options}}<a href="/chart?d={{.}}"{{if eq . $.Days}} class="on" aria-current="page"{{end}}>{{.}} дн</a>{{end}}
   </div>
   <div class="chart">{{.SVG}}</div>
-  <p class="muted small center">По горизонтали — дни (дата подъёма), по вертикали — время суток. Полоса — от отбоя до подъёма; точка — подъём без известного отбоя.</p>
+  <p class="muted small center">Полоса — от отбоя до подъёма; точка — подъём без известного отбоя.{{if .HasTracks}} Внизу — тренировки, энергия и активности по тем же дням.{{end}}</p>
   {{if .AvgWake}}
   <dl class="stats">
     {{if .AvgSleep}}<div><dt>Средний сон</dt><dd>{{.AvgSleep}}</dd></div>{{end}}
     {{if .AvgBed}}<div><dt>Отбой</dt><dd>{{.AvgBed}} <span class="muted">{{.SpreadBed}}</span></dd></div>{{end}}
     <div><dt>Подъём</dt><dd>{{.AvgWake}} <span class="muted">{{.SpreadWake}}</span></dd></div>
     <div><dt>Ночей с данными</dt><dd>{{.Nights}}</dd></div>
+    <div><dt>Тренировок</dt><dd>{{.Workouts}}{{if .WorkoutsPerWeek}} <span class="muted">{{.WorkoutsPerWeek}}</span>{{end}}</dd></div>
+    {{if .AvgEnergy}}<div><dt>Средняя энергия</dt><dd>{{.AvgEnergy}} <span class="muted">/ 5</span></dd></div>{{end}}
   </dl>
   {{end}}
 {{end}}

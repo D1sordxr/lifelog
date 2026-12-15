@@ -13,6 +13,7 @@
   --ok: #2e7d32;
   --err: #c62828;
   --sleep: #6d8fd8;
+  --energy: #d97706;
   --grid: #e6e6ea;
   --grid-mid: #c9c9cf;
   color-scheme: light dark;
@@ -32,6 +33,7 @@
   --ok: #66bb6a;
   --err: #ef6c6c;
   --sleep: #7896dc;
+  --energy: #f59e0b;
   --grid: #363639;
   --grid-mid: #505055;
   color-scheme: dark;
@@ -51,6 +53,7 @@
     --ok: #66bb6a;
     --err: #ef6c6c;
     --sleep: #7896dc;
+    --energy: #f59e0b;
     --grid: #363639;
     --grid-mid: #505055;
   }
@@ -277,9 +280,14 @@ form.day > .row { margin: 18px 0; }
 .chart svg { display: block; width: 100%; height: auto; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
 .chart .grid.mid { stroke: var(--grid-mid); }
-.chart text { fill: var(--muted); font-size: 19px; font-family: inherit; }
+.chart text { fill: var(--muted); font-size: 16px; font-family: inherit; }
+.chart .track-lbl { font-size: 14px; }
 .chart .bar { fill: var(--sleep); }
 .chart .dot { fill: var(--muted); }
+.chart .mark.train { fill: var(--ok); }
+.chart .mark.energy { fill: var(--energy); }
+.chart .mark.act { fill: var(--accent); }
+.chart .mark-bg { fill: var(--grid); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 20px 0 0; }
 .stats div { background: var(--field); border-radius: 10px; padding: 10px 12px; }
 .stats dt { color: var(--muted); font-size: 14px; }
