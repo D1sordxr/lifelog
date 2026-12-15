@@ -135,10 +135,8 @@
       b.addEventListener("click", function () {
         var v = energy.value === b.dataset.energy ? "" : b.dataset.energy;
         energy.value = v;
-        form.querySelectorAll("[data-energy]").forEach(function (o) {
-          o.setAttribute("aria-pressed", String(o.dataset.energy === v));
-        });
-        save(energy, v);
+        showEnergy(v);
+        saveValue(energy, v);
       });
     });
 

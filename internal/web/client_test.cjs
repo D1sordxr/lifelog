@@ -153,3 +153,57 @@ test("черновик переживает уход без подтвержде
   assert.deepEqual(sent[1], ["/days/7/field", false, "Черновик"]);
   assert.equal(sessionStorage.getItem(key), null);
 });
+
+test("кнопки энергии сохраняют значение и снимают выбор при повторном нажатии", async () => {
+  const sessionStorage = memoryStorage();
+  const sent = [];
+  const energy = { name: "energy", type: "hidden", value: "", closest: () => null };
+  const buttons = ["3", "4"].map((v) => {
+    const attrs = { "aria-pressed": "false" };
+    let onClick;
+    return {
+      dataset: { energy: v },
+      addEventListener: (event, fn) => { if (event === "click") onClick = fn; },
+      setAttribute: (k, val) => { attrs[k] = val; },
+      getAttribute: (k) => attrs[k],
+      click: () => onClick()
+    };
+  });
+  const elements = [energy];
+  elements.energy = energy;
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements,
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: (selector) => selector === "[data-energy]" ? buttons : []
+  };
+  runScript("app.js", {
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (selector) => selector === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage, setTimeout: () => 1, clearTimeout() {},
+    fetch: async (url, { body }) => {
+      sent.push([url, body.get("name"), body.get("value")]);
+      return { ok: true, json: async () => ({ ok: true, value: body.get("value") }) };
+    }
+  });
+  await tick();
+
+  buttons[1].click();
+  await tick();
+  assert.equal(energy.value, "4");
+  assert.equal(buttons[1].getAttribute("aria-pressed"), "true");
+  assert.deepEqual(sent, [["/days/7/field", "energy", "4"]]);
+  assert.equal(sessionStorage.getItem("lifelog-draft-1-7-energy"), null);
+
+  buttons[1].click();
+  await tick();
+  assert.equal(energy.value, "");
+  assert.equal(buttons[1].getAttribute("aria-pressed"), "false");
+  assert.deepEqual(sent, [["/days/7/field", "energy", "4"], ["/days/7/field", "energy", ""]]);
+});
