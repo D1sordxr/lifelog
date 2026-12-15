@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -37,7 +38,7 @@ var ErrNotFound = errors.New("день не найден")
 const MaxSleep = 20 * time.Hour
 
 // StaleAfter — если текущий день открыт дольше, скорее всего забыли нажать «Лёг».
-const StaleAfter = 20 * time.Hour
+const StaleAfter = 16 * time.Hour
 
 // SleepBetween — сон перед днём d: d.WakeAt − prev.BedAt.
 // nil, если предыдущего дня нет, у него нет отбоя, интервал неположителен
@@ -261,7 +262,14 @@ func (d *Days) Next(ctx context.Context, day *Day) (*Day, error) {
 // Wake создаёт новый день с подъёмом в момент t.
 // Повторное нажатие в течение двух минут возвращает уже открытый день.
 func (d *Days) Wake(ctx context.Context, t time.Time) (*Day, error) {
+	return d.WakeWithPrevBed(ctx, t, "")
+}
+
+// WakeWithPrevBed создаёт новый день с подъёмом в момент t. Если prevBed не пуст
+// и у последнего дня ещё нет отбоя, сначала закрывает его этим временем в той же транзакции.
+func (d *Days) WakeWithPrevBed(ctx context.Context, t time.Time, prevBed string) (*Day, error) {
 	t = t.UTC().Truncate(time.Second)
+	prevBed = strings.TrimSpace(prevBed)
 	tx, err := d.s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -271,18 +279,65 @@ func (d *Days) Wake(ctx context.Context, t time.Time) (*Day, error) {
 	if err != nil {
 		return nil, err
 	}
-	if last != nil && last.BedAt == nil {
+	if prevBed == "" && last != nil && last.BedAt == nil {
 		// При двойном нажатии второй запрос может первым получить транзакцию.
 		delta := t.Sub(last.WakeAt)
 		if delta > -2*time.Minute && delta < 2*time.Minute {
 			return last, nil
 		}
 	}
+	now := d.s.now()
+	if prevBed != "" && last != nil && last.BedAt == nil {
+		bed, err := parseTime(prevBed, d.s.loc, t)
+		if err != nil {
+			return nil, &InputError{err}
+		}
+		if bed != nil {
+			if bed.After(t) {
+				return nil, &InputError{errors.New("отбой прошлого дня не может быть позже нового подъёма")}
+			}
+			last.BedAt = bed
+			if err := last.Validate(); err != nil {
+				return nil, &InputError{err}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE days SET bed_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND bed_at IS NULL`,
+				fmtTime(*bed), fmtTime(now), last.ID, d.uid); err != nil {
+				return nil, err
+			}
+		}
+	}
 	day := &Day{WakeAt: t}
-	if err := insertDay(ctx, tx, d.uid, day, d.s.now()); err != nil {
+	if err := insertDay(ctx, tx, d.uid, day, now); err != nil {
 		return nil, err
 	}
 	return day, tx.Commit()
+}
+
+// Unbed снимает отбой с последнего дня, возвращая его в статус текущего.
+func (d *Days) Unbed(ctx context.Context, id int64) error {
+	tx, err := d.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	last, err := d.latest(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if last == nil || last.ID != id {
+		if _, err := d.get(ctx, tx, id); err != nil {
+			return err
+		}
+		return &InputError{errors.New("вернуть можно только последний день")}
+	}
+	if last.BedAt == nil {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE days SET bed_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?`,
+		fmtTime(d.s.now()), id, d.uid); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Bed отмечает отбой открытого дня, сохраняя время первого запроса.

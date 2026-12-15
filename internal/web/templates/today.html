@@ -4,9 +4,28 @@
   <p class="sub">день идёт</p>
   {{if .Day.Stale}}
   <div class="notice">
-    <p>Похоже, отбой не отмечен — день открыт больше 20 часов. Нажми «Лёг сейчас» или поправь отбой в истории, либо начни новый день.</p>
-    <form method="post" action="/wake"><button class="btn">Встал сейчас — новый день</button></form>
+    <p>Похоже, отбой не отмечен — день открыт больше 16 часов. Если помнишь, во сколько лёг, укажи время (необязательно) и начни новый день.</p>
+    <form method="post" action="/wake">
+      <div class="field compact">
+        <label for="prev_bed_at">Отбой прошлого дня (необязательно)</label>
+        <input type="datetime-local" id="prev_bed_at" name="prev_bed_at">
+      </div>
+      <button class="btn">Встал сейчас — новый день</button>
+    </form>
   </div>
+  {{end}}
+  {{if and .Day.MissingPrevBedID (not .Day.Stale)}}
+  <details class="miss-bed">
+    <summary>Отбой за {{.Day.MissingPrevBedDate}} не отмечен — указать</summary>
+    <form method="post" action="/days/{{.Day.MissingPrevBedID}}" class="prev-bed-form" data-prev-bed="{{.Day.MissingPrevBedID}}">
+      <input type="hidden" name="back" value="/">
+      <div class="row">
+        <input type="datetime-local" name="bed_at" aria-label="Отбой прошлого дня" required>
+        <button class="btn small">Сохранить</button>
+      </div>
+      <span class="st block" aria-live="polite"></span>
+    </form>
+  </details>
   {{end}}
   {{template "dayform" .}}
   <form method="post" action="/days/{{.Day.ID}}/bed" class="gap">
@@ -24,6 +43,11 @@
       <button class="btn primary big">Встал сейчас</button>
     </form>
     <p class="muted small">Время подъёма можно будет поправить.</p>
+    {{if .CanUnbed}}
+    <form method="post" action="/days/{{.LastID}}/unbed" class="unbed">
+      <button class="link">Ещё не сплю — вернуть день</button>
+    </form>
+    {{end}}
   </div>
 {{end}}
 {{end}}

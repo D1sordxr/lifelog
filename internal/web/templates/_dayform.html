@@ -2,18 +2,28 @@
 <form class="day" method="post" action="/days/{{.Day.ID}}" data-id="{{.Day.ID}}" data-user-id="{{.Day.UserID}}">
   <input type="hidden" name="back" value="{{if .Day.ShowBed}}/days/{{.Day.ID}}{{else}}/{{end}}">
 
+  {{if .Day.ShowBed}}
   <div class="field">
     <label for="wake_at">Подъём <span class="st" aria-live="polite"></span></label>
     <input type="datetime-local" id="wake_at" name="wake_at" value="{{$v.wake_at}}" required>
   </div>
-
-  {{if .Day.ShowBed}}
   <div class="field">
     <label for="bed_at">Отбой <span class="st" aria-live="polite"></span></label>
     <input type="datetime-local" id="bed_at" name="bed_at" value="{{$v.bed_at}}">
   </div>
-  {{end}}
   <p class="muted small">Сон перед этим днём: <b data-sleep>{{.Day.Sleep}}</b></p>
+  {{else}}
+  <details class="wake-box">
+    <summary class="wake-bar">
+      <span class="muted small">Подъём <b data-wake>{{.Day.WakeHM}}</b> · сон <b data-sleep>{{.Day.Sleep}}</b></span>
+      <span class="wake-edit-lbl">изменить</span>
+    </summary>
+    <div class="field">
+      <label for="wake_at">Подъём <span class="st" aria-live="polite"></span></label>
+      <input type="datetime-local" id="wake_at" name="wake_at" value="{{$v.wake_at}}" required>
+    </div>
+  </details>
+  {{end}}
 
   <details class="train-box"{{if .Day.HasTrain}} open{{end}}>
     <summary class="train-bar">
@@ -60,8 +70,12 @@
   </div>
 
   <div class="field">
-    <label for="report">Отчёт за день <span class="st" aria-live="polite"></span></label>
-    <textarea id="report" name="report" rows="7">{{$v.report}}</textarea>
+    <div class="field-head">
+      <label for="report">Отчёт за день</label>
+      <button type="button" class="mini-btn" data-stamp>+ время</button>
+      <span class="st" aria-live="polite"></span>
+    </div>
+    <textarea id="report" name="report" rows="5" data-autogrow>{{$v.report}}</textarea>
   </div>
 
   <noscript><button class="btn">Сохранить</button></noscript>

@@ -440,3 +440,56 @@ func TestTrainStats(t *testing.T) {
 		t.Fatalf("23.12: want HasLast=true DaysAgo=7 Last7=0, got %+v", st)
 	}
 }
+
+func TestWakeWithPrevBedAndUnbed(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	days := s.For(OwnerID)
+
+	d1, err := days.Wake(ctx, lt("2026-12-10 12:00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Нельзя указать прошлый отбой раньше подъёма или позже нового подъёма.
+	if _, err := days.WakeWithPrevBed(ctx, lt("2026-12-11 12:00"), "2026-12-10T10:00"); err == nil {
+		t.Fatal("prevBed раньше подъёма должен вернуть ошибку")
+	}
+	if _, err := days.WakeWithPrevBed(ctx, lt("2026-12-11 12:00"), "2026-12-11T13:00"); err == nil {
+		t.Fatal("prevBed позже нового подъёма должен вернуть ошибку")
+	}
+	// После ошибки новый день не создан.
+	if n, _ := days.Count(ctx); n != 1 {
+		t.Fatalf("после ошибки должно остаться 1 день, got %d", n)
+	}
+
+	// Валидный прошлый отбой закрывает d1 и создаёт d2 в одной транзакции.
+	d2, err := days.WakeWithPrevBed(ctx, lt("2026-12-11 12:00"), "2026-12-11T04:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got1, _ := days.Get(ctx, d1.ID)
+	if got1.BedAt == nil || !got1.BedAt.Equal(lt("2026-12-11 04:00")) {
+		t.Fatalf("d1.BedAt: %v", got1.BedAt)
+	}
+	sl, _ := days.SleepBefore(ctx, d2)
+	if sl == nil || *sl != 8*time.Hour {
+		t.Fatalf("сон перед d2: want 8h, got %v", sl)
+	}
+
+	// Unbed работает только для последнего дня.
+	if err := days.Unbed(ctx, d1.ID); err == nil {
+		t.Fatal("Unbed старого дня должен вернуть ошибку")
+	}
+	if err := days.Bed(ctx, d2.ID, lt("2026-12-12 03:00")); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := days.Current(ctx); cur != nil {
+		t.Fatalf("после Bed текущего быть не должно: %+v", cur)
+	}
+	if err := days.Unbed(ctx, d2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := days.Current(ctx); cur == nil || cur.ID != d2.ID {
+		t.Fatalf("после Unbed d2 должен снова стать текущим: %+v", cur)
+	}
+}

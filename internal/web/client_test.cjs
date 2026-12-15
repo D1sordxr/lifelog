@@ -279,3 +279,59 @@ test("чипы тренировки и очистка блока обновля�
   assert.equal(stats.textContent, "2 дня назад · за 7 дн: 1");
   assert.deepEqual(sent, [["train_type", "ноги"], ["train_type", ""], ["train_minutes", ""]]);
 });
+
+test("кнопка «+ время» вставляет таймстамп в отчёт и ставит его в очередь сохранения", async () => {
+  const sessionStorage = memoryStorage();
+  const sent = [];
+  let timerFn;
+  let focused = false;
+  let caret = null;
+  const report = {
+    name: "report", value: "Утро", style: {}, scrollHeight: 120,
+    dataset: { autogrow: "" },
+    closest: () => null,
+    addEventListener() {},
+    focus() { focused = true; },
+    setSelectionRange(a, b) { caret = [a, b]; }
+  };
+  let stampClick;
+  const stampBtn = { addEventListener: (e, fn) => { if (e === "click") stampClick = fn; } };
+  const elements = [report];
+  elements.report = report;
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements,
+    addEventListener() {},
+    querySelector: (s) => s === "[data-stamp]" ? stampBtn : null,
+    querySelectorAll: (s) => s === "textarea[data-autogrow]" ? [report] : []
+  };
+  runScript("app.js", {
+    Date: class { getHours() { return 9; } getMinutes() { return 5; } static now() { return 1; } },
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (s) => s === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage,
+    setTimeout: (fn) => { timerFn = fn; return 1; },
+    clearTimeout() {},
+    fetch: async (url, { body }) => {
+      sent.push([body.get("name"), body.get("value")]);
+      return { ok: true, json: async () => ({ ok: true, value: body.get("value") }) };
+    }
+  });
+  await tick();
+  assert.equal(report.style.height, "122px");
+
+  stampClick();
+  assert.equal(report.value, "Утро\n09:05 — ");
+  assert.equal(focused, true);
+  assert.deepEqual(caret, [report.value.length, report.value.length]);
+  assert.notEqual(sessionStorage.getItem("lifelog-draft-1-7-report"), null);
+
+  timerFn();
+  await tick();
+  assert.deepEqual(sent, [["report", "Утро\n09:05 — "]]);
+});

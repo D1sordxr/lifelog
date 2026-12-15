@@ -70,6 +70,8 @@
           if (pending[name]) return;
           if (el.type === "hidden" || entry.value === "now" || document.activeElement !== el) el.value = j.value;
           if (name === "train_type") showTrainChip(j.value);
+          var w = form.querySelector("[data-wake]");
+          if (w && j.wake_hm) w.textContent = j.wake_hm;
           var s = form.querySelector("[data-sleep]");
           if (s && j.sleep) s.textContent = j.sleep;
           var ts = form.querySelector("[data-train-stats]");
@@ -103,6 +105,12 @@
       });
     }
 
+    function grow(el) {
+      if (!el || !el.style || typeof el.scrollHeight !== "number") return;
+      el.style.height = "auto";
+      if (el.scrollHeight > 0) el.style.height = (el.scrollHeight + 2) + "px";
+    }
+
     // Черновик живёт до успешного ответа, в том числе после ухода или блокировки.
     Array.prototype.forEach.call(form.elements, function (el) {
       if (!el.name) return;
@@ -131,11 +139,35 @@
     // Сохраняем черновик сразу, а запрос откладываем до паузы в наборе.
     form.querySelectorAll("textarea, input[type=text], input[type=number]").forEach(function (el) {
       el.addEventListener("input", function () {
+        if (el.dataset && el.dataset.autogrow !== undefined) grow(el);
         stage(el, el.value);
         clearTimeout(timers[el.name]);
         timers[el.name] = setTimeout(function () { save(el.name, false); }, 1200);
       });
     });
+
+    form.querySelectorAll("textarea[data-autogrow]").forEach(grow);
+
+    // Вставка текущего времени в отчёт.
+    var report = form.elements.report;
+    var stampBtn = form.querySelector("[data-stamp]");
+    if (report && stampBtn) {
+      stampBtn.addEventListener("click", function () {
+        var now = new Date();
+        var hm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+        var prefix = report.value === "" || report.value.endsWith("\n") ? "" : "\n";
+        report.value = report.value + prefix + hm + " — ";
+        grow(report);
+        if (report.focus) report.focus();
+        if (report.setSelectionRange) {
+          var end = report.value.length;
+          report.setSelectionRange(end, end);
+        }
+        stage(report, report.value);
+        clearTimeout(timers.report);
+        timers.report = setTimeout(function () { save("report", false); }, 1200);
+      });
+    }
 
     function flush() {
       Object.keys(pending).forEach(function (name) { save(name, true); });
@@ -197,8 +229,33 @@
     });
   });
 
+  // Восстановление забытого отбоя за предыдущий день прямо на «Сегодня».
+  var prevBedForm = document.querySelector("form[data-prev-bed]");
+  if (prevBedForm) {
+    prevBedForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var input = prevBedForm.elements.bed_at;
+      var st = prevBedForm.querySelector(".st");
+      if (!input || !input.value) return;
+      flash(st, "сохраняю…");
+      var body = new URLSearchParams({ name: "bed_at", value: input.value });
+      fetch("/days/" + prevBedForm.dataset.prevBed + "/field", { method: "POST", body: body, credentials: "same-origin" })
+        .then(function (r) {
+          return r.json().then(function (j) {
+            if (!r.ok) {
+              if (j.locked && !document.hidden) location.reload();
+              throw new Error(j.error || ("HTTP " + r.status));
+            }
+            return j;
+          });
+        })
+        .then(function () { location.reload(); })
+        .catch(function (err) { flash(st, "ошибка: " + err.message, "err"); });
+    });
+  }
+
   // Если форма уже отправляется (кнопки «Встал»/«Лёг»), не даём нажать дважды.
-  document.querySelectorAll("form:not(.day)").forEach(function (f) {
+  document.querySelectorAll("form:not(.day):not([data-prev-bed])").forEach(function (f) {
     f.addEventListener("submit", function (e) {
       if (f.dataset.confirm) {
         if (tg && tg.isVersionAtLeast("6.2")) {

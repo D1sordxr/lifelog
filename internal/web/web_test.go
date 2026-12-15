@@ -186,3 +186,69 @@ func TestWorkoutBlockAndStats(t *testing.T) {
 		t.Fatalf("rolling 7-day window:\n%s", body)
 	}
 }
+
+func TestTodayErgonomicsAndBedtimeRecovery(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.now = time.Date(2026, 12, 11, 12, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+
+	// На «Сегодня» компактная строка подъёма и кнопка «+ время».
+	_, body := e.do("GET", "/", nil)
+	if !strings.Contains(body, `data-wake>12:00</b>`) || !strings.Contains(body, `data-stamp`) {
+		t.Fatalf("expected compact wake bar and stamp button:\n%s", body)
+	}
+
+	// Спустя 17 часов (>16h StaleAfter) появляется баннер с полем prev_bed_at.
+	e.now = time.Date(2026, 12, 12, 5, 0, 0, 0, tz)
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, "больше 16 часов") || !strings.Contains(body, `name="prev_bed_at"`) {
+		t.Fatalf("expected stale notice with prev_bed_at:\n%s", body)
+	}
+
+	// Открываем новый день с указанием прошлого отбоя → сон 4:00, подсказки о пропуске нет.
+	if code, _ := e.do("POST", "/wake", url.Values{"prev_bed_at": {"2026-12-12T01:00"}}); code != http.StatusSeeOther {
+		t.Fatalf("wake with prev_bed_at: %d", code)
+	}
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, `data-sleep>4:00</b>`) || strings.Contains(body, `data-prev-bed`) {
+		t.Fatalf("after wake with prev_bed_at:\n%s", body)
+	}
+
+	// Теперь открываем день 3 без указания отбоя за день 2 → на «Сегодня» есть форма восстановления,
+	// а в истории у дня 2 стоит «—», а не «…».
+	e.now = time.Date(2026, 12, 13, 12, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, `data-prev-bed="2"`) {
+		t.Fatalf("expected missing prev bed recovery form:\n%s", body)
+	}
+	_, hist := e.do("GET", "/history", nil)
+	if !strings.Contains(hist, "12:00 → …") || !strings.Contains(hist, "05:00 → —") {
+		t.Fatalf("history open vs missing bed:\n%s", hist)
+	}
+
+	// Закрываем день 3 и проверяем «Ещё не сплю» в пределах 12 часов.
+	e.now = time.Date(2026, 12, 14, 3, 0, 0, 0, tz)
+	e.do("POST", "/days/3/bed", url.Values{})
+	e.now = time.Date(2026, 12, 14, 5, 0, 0, 0, tz)
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, `/days/3/unbed`) {
+		t.Fatalf("expected unbed button soon after bed:\n%s", body)
+	}
+	if code, _ := e.do("POST", "/days/3/unbed", url.Values{}); code != http.StatusSeeOther {
+		t.Fatalf("unbed: %d", code)
+	}
+	_, body = e.do("GET", "/", nil)
+	if !strings.Contains(body, "Лёг сейчас") {
+		t.Fatalf("expected reopened day after unbed:\n%s", body)
+	}
+
+	// После повторного отбоя и паузы >=12ч кнопка «Ещё не сплю» скрывается.
+	e.now = time.Date(2026, 12, 14, 5, 30, 0, 0, tz)
+	e.do("POST", "/days/3/bed", url.Values{})
+	e.now = time.Date(2026, 12, 14, 18, 0, 0, 0, tz)
+	_, body = e.do("GET", "/", nil)
+	if strings.Contains(body, `/days/3/unbed`) {
+		t.Fatalf("unbed button should hide after 12h:\n%s", body)
+	}
+}

@@ -74,6 +74,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /days/{id}", s.saveForm)
 	m.HandleFunc("POST /days/{id}/field", s.saveField)
 	m.HandleFunc("POST /days/{id}/bed", s.bed)
+	m.HandleFunc("POST /days/{id}/unbed", s.unbed)
 	m.HandleFunc("POST /days/{id}/delete", s.deleteDay)
 	m.HandleFunc("GET /history", s.history)
 	m.HandleFunc("GET /chart", s.chart)

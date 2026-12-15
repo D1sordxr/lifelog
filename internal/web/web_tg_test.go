@@ -188,6 +188,9 @@ func TestTelegramAuth(t *testing.T) {
 	if resp, _ := e.req("POST", "/days/1/field", tester, url.Values{"name": {"report"}, "value": {"x"}}, nil); resp.StatusCode != 404 {
 		t.Errorf("tester edits owner's day: %d", resp.StatusCode)
 	}
+	if resp, _ := e.req("POST", "/days/1/unbed", tester, url.Values{}, nil); resp.StatusCode != 404 {
+		t.Errorf("tester unbeds owner's day: %d", resp.StatusCode)
+	}
 	if _, body := e.req("GET", "/export.md", tester, nil, nil); strings.Contains(body, "секрет") {
 		t.Error("tester export leaks owner's data")
 	}

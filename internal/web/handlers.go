@@ -17,21 +17,24 @@ import (
 
 // dayView — день, подготовленный для шаблона формы.
 type dayView struct {
-	UserID          int64
-	ID              int64
-	DateLong        string
-	Values          map[string]string
-	Energy          int
-	Sleep           string
-	ShowBed         bool
-	Stale           bool
-	HasTrain        bool
-	HasTrainDetails bool
-	TrainStats      string
-	TrainTypes      []string
-	TrainChips      []string
-	PrevID          int64
-	NextID          int64
+	UserID             int64
+	ID                 int64
+	DateLong           string
+	WakeHM             string
+	Values             map[string]string
+	Energy             int
+	Sleep              string
+	ShowBed            bool
+	Stale              bool
+	MissingPrevBedID   int64
+	MissingPrevBedDate string
+	HasTrain           bool
+	HasTrainDetails    bool
+	TrainStats         string
+	TrainTypes         []string
+	TrainChips         []string
+	PrevID             int64
+	NextID             int64
 }
 
 var energyOpts = []int{1, 2, 3, 4, 5}
@@ -41,6 +44,7 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 		ID:       d.ID,
 		UserID:   s.days(r).UserID(),
 		DateLong: ru.DateLong(d.WakeAt.In(s.loc)),
+		WakeHM:   s.hm(&d.WakeAt),
 		Values:   map[string]string{},
 	}
 	for _, f := range store.Fields {
@@ -49,11 +53,17 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 	if d.Energy != nil {
 		v.Energy = *d.Energy
 	}
-	sl, err := s.days(r).SleepBefore(r.Context(), d)
+	prev, err := s.days(r).Prev(r.Context(), d)
 	if err != nil {
 		return nil, err
 	}
-	v.Sleep = ru.Dur(sl)
+	v.Sleep = ru.Dur(store.SleepBetween(prev, d))
+	if prev != nil && prev.BedAt == nil {
+		if gap := d.WakeAt.Sub(prev.WakeAt); gap > 0 && gap <= 48*time.Hour {
+			v.MissingPrevBedID = prev.ID
+			v.MissingPrevBedDate = ru.DateShort(prev.WakeAt.In(s.loc), s.opt.Now().In(s.loc))
+		}
+	}
 	v.Stale = d.BedAt == nil && s.opt.Now().Sub(d.WakeAt) > store.StaleAfter
 	v.HasTrain = d.HasTrain()
 	v.HasTrainDetails = d.TrainStart != nil || d.TrainMinutes != nil
@@ -104,6 +114,7 @@ type todayData struct {
 	LastID     int64
 	LastDate   string
 	LastBed    string
+	CanUnbed   bool
 	TrainStats string
 }
 
@@ -121,10 +132,12 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if latest != nil {
+		now := s.opt.Now()
 		data.LastID = latest.ID
 		data.LastDate = ru.DateLong(latest.WakeAt.In(s.loc))
 		data.LastBed = s.hm(latest.BedAt)
-		if ts, err := s.days(r).TrainStats(ctx, s.opt.Now()); err == nil && ts.HasLast {
+		data.CanUnbed = latest.BedAt != nil && now.Sub(*latest.BedAt) < 12*time.Hour && now.Sub(latest.WakeAt) <= 48*time.Hour
+		if ts, err := s.days(r).TrainStats(ctx, now); err == nil && ts.HasLast {
 			data.TrainStats = trainStatsText(ts)
 		}
 	}
@@ -132,8 +145,12 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) wake(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.days(r).Wake(r.Context(), s.opt.Now()); err != nil {
-		s.fail(w, err)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if _, err := s.days(r).WakeWithPrevBed(r.Context(), s.opt.Now(), r.PostForm.Get("prev_bed_at")); err != nil {
+		s.inputOrFail(w, err)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -145,6 +162,18 @@ func (s *Server) bed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.days(r).Bed(r.Context(), id, s.opt.Now()); err != nil {
+		s.inputOrFail(w, err)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) unbed(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.dayID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.days(r).Unbed(r.Context(), id); err != nil {
 		s.inputOrFail(w, err)
 		return
 	}
@@ -252,6 +281,7 @@ func (s *Server) saveField(w http.ResponseWriter, r *http.Request) {
 	reply(http.StatusOK, map[string]any{
 		"ok":          true,
 		"value":       f.Get(d, s.loc),
+		"wake_hm":     s.hm(&d.WakeAt),
 		"sleep":       ru.Dur(sl),
 		"train_stats": trainStatsText(ts),
 		"has_train":   d.HasTrain(),
@@ -319,6 +349,11 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	cur, err := s.days(r).Current(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	now := s.opt.Now().In(s.loc)
 	data := historyData{Page: pg, PrevPage: pg - 1, NextPage: pg + 1, HasPrev: pg > 0, HasNext: (pg+1)*historyPageSize < total}
 	for _, e := range entries {
@@ -330,7 +365,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 			Sleep:  ru.Dur(e.Sleep),
 			Train:  trainSummary(&e.Day, s.loc),
 			Report: snippet(e.Report, 120),
-			Open:   e.BedAt == nil,
+			Open:   cur != nil && e.ID == cur.ID,
 		}
 		if e.Energy != nil {
 			row.Energy = *e.Energy
