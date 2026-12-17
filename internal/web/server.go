@@ -175,6 +175,20 @@ func (s *Server) parseTemplates() {
 	funcs := template.FuncMap{
 		"static": func(name string) string { return "/static/" + name + "?v=" + s.version },
 		"lines":  func(v string) []string { return strings.Split(v, "\n") },
+		"dtDate": func(v string) string {
+			d, _, ok := strings.Cut(v, "T")
+			if !ok {
+				return ""
+			}
+			return d
+		},
+		"dtTime": func(v string) string {
+			_, t, ok := strings.Cut(v, "T")
+			if !ok {
+				return ""
+			}
+			return t
+		},
 	}
 	s.pages = map[string]*template.Template{}
 	names, _ := fs.Glob(templatesFS, "templates/*.html")

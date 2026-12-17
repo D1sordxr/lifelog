@@ -28,8 +28,10 @@ type dayView struct {
 	Sleep              string
 	ShowBed            bool
 	Stale              bool
-	MissingPrevBedID   int64
-	MissingPrevBedDate string
+	MissingPrevBedID       int64
+	MissingPrevBedDate     string
+	MissingPrevBedWakeDate string
+	MissingPrevBedWakeTime string
 	HasTrain           bool
 	HasTrainDetails    bool
 	TrainStats         string
@@ -102,8 +104,11 @@ func (s *Server) view(r *http.Request, d *store.Day) (*dayView, error) {
 	v.Sleep = ru.Dur(store.SleepBetween(prev, d))
 	if prev != nil && prev.BedAt == nil {
 		if gap := d.WakeAt.Sub(prev.WakeAt); gap > 0 && gap <= 48*time.Hour {
+			prevLocal := prev.WakeAt.In(prev.Loc(userLoc))
 			v.MissingPrevBedID = prev.ID
-			v.MissingPrevBedDate = ru.DateShort(prev.WakeAt.In(prev.Loc(userLoc)), s.opt.Now().In(userLoc))
+			v.MissingPrevBedDate = ru.DateShort(prevLocal, s.opt.Now().In(userLoc))
+			v.MissingPrevBedWakeDate = prevLocal.Format("2006-01-02")
+			v.MissingPrevBedWakeTime = prevLocal.Format("15:04")
 		}
 	}
 	v.Stale = d.BedAt == nil && s.opt.Now().Sub(d.WakeAt) > store.StaleAfter
@@ -195,12 +200,30 @@ func (s *Server) today(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "today.html", page{Title: "Сегодня", Active: "today", Data: data})
 }
 
+func formDateTime(form url.Values, name string) (string, bool) {
+	if _, hasDate := form[name+"_date"]; hasDate || form.Has(name+"_time") {
+		d := strings.TrimSpace(form.Get(name + "_date"))
+		t := strings.TrimSpace(form.Get(name + "_time"))
+		if d != "" && t != "" {
+			return d + "T" + t, true
+		}
+		if d == "" && t == "" {
+			return "", true
+		}
+	}
+	if _, ok := form[name]; ok {
+		return form.Get(name), true
+	}
+	return "", false
+}
+
 func (s *Server) wake(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if _, err := s.days(r).WakeWithPrevBed(r.Context(), s.opt.Now(), r.PostForm.Get("prev_bed_at")); err != nil {
+	prevBed, _ := formDateTime(r.PostForm, "prev_bed_at")
+	if _, err := s.days(r).WakeWithPrevBed(r.Context(), s.opt.Now(), prevBed); err != nil {
 		s.inputOrFail(w, err)
 		return
 	}
@@ -280,8 +303,8 @@ func (s *Server) saveForm(w http.ResponseWriter, r *http.Request) {
 	}
 	values := map[string]string{}
 	for _, f := range store.Fields {
-		if _, ok := r.PostForm[f.Name]; ok {
-			values[f.Name] = r.PostForm.Get(f.Name)
+		if v, ok := formDateTime(r.PostForm, f.Name); ok {
+			values[f.Name] = v
 		}
 	}
 	if _, err := s.days(r).SetFields(r.Context(), id, values); err != nil {

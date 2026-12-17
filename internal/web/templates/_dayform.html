@@ -4,12 +4,24 @@
 
   {{if .Day.ShowBed}}
   <div class="field">
-    <label for="wake_at">Подъём <span class="st" aria-live="polite"></span></label>
-    <input type="datetime-local" id="wake_at" name="wake_at" value="{{$v.wake_at}}" required>
+    <label for="wake_at_time">Подъём <span class="st" aria-live="polite"></span></label>
+    <div class="dt-pair" data-dt="wake_at">
+      <input type="hidden" name="wake_at" value="{{$v.wake_at}}">
+      <input type="date" id="wake_at_date" name="wake_at_date" value="{{dtDate $v.wake_at}}" aria-label="Дата подъёма" required>
+      <input type="time" id="wake_at_time" name="wake_at_time" value="{{dtTime $v.wake_at}}" aria-label="Время подъёма" required>
+    </div>
   </div>
   <div class="field">
-    <label for="bed_at">Отбой <span class="st" aria-live="polite"></span></label>
-    <input type="datetime-local" id="bed_at" name="bed_at" value="{{$v.bed_at}}">
+    <div class="field-head">
+      <label for="bed_at_time">Отбой</label>
+      <button type="button" class="mini-btn" data-dt-clear="bed_at"{{if not $v.bed_at}} hidden{{end}}>очистить</button>
+      <span class="st" aria-live="polite"></span>
+    </div>
+    <div class="dt-pair" data-dt="bed_at" data-base-date="{{dtDate $v.wake_at}}" data-base-time="{{dtTime $v.wake_at}}">
+      <input type="hidden" name="bed_at" value="{{$v.bed_at}}">
+      <input type="date" id="bed_at_date" name="bed_at_date" value="{{dtDate $v.bed_at}}" aria-label="Дата отбоя">
+      <input type="time" id="bed_at_time" name="bed_at_time" value="{{dtTime $v.bed_at}}" aria-label="Время отбоя">
+    </div>
   </div>
   <p class="muted small">Сон перед этим днём: <b data-sleep>{{.Day.Sleep}}</b>{{if .Day.DayTZ}} · пояс: {{.Day.DayTZ}}{{end}}</p>
   {{else}}
@@ -19,8 +31,12 @@
       <span class="wake-edit-lbl">изменить</span>
     </summary>
     <div class="field">
-      <label for="wake_at">Подъём <span class="st" aria-live="polite"></span></label>
-      <input type="datetime-local" id="wake_at" name="wake_at" value="{{$v.wake_at}}" required>
+      <label for="wake_at_time">Подъём <span class="st" aria-live="polite"></span></label>
+      <div class="dt-pair" data-dt="wake_at">
+        <input type="hidden" name="wake_at" value="{{$v.wake_at}}">
+        <input type="date" id="wake_at_date" name="wake_at_date" value="{{dtDate $v.wake_at}}" aria-label="Дата подъёма" required>
+        <input type="time" id="wake_at_time" name="wake_at_time" value="{{dtTime $v.wake_at}}" aria-label="Время подъёма" required>
+      </div>
     </div>
   </details>
   {{end}}
@@ -65,10 +81,16 @@
       <details class="train-more"{{if .Day.HasTrainDetails}} open{{end}}>
         <summary>Время и длительность</summary>
         <div class="field">
-          <label for="train_start">Начало <span class="st" aria-live="polite"></span></label>
-          <div class="row">
-            <input type="datetime-local" id="train_start" name="train_start" value="{{$v.train_start}}">
-            <button type="button" class="btn small" data-now="train_start">сейчас</button>
+          <div class="field-head">
+            <label for="train_start_time">Начало</label>
+            <button type="button" class="mini-btn" data-now="train_start">сейчас</button>
+            <button type="button" class="mini-btn" data-dt-clear="train_start"{{if not $v.train_start}} hidden{{end}}>очистить</button>
+            <span class="st" aria-live="polite"></span>
+          </div>
+          <div class="dt-pair" data-dt="train_start" data-base-date="{{dtDate $v.wake_at}}" data-base-time="{{dtTime $v.wake_at}}">
+            <input type="hidden" name="train_start" value="{{$v.train_start}}">
+            <input type="date" id="train_start_date" name="train_start_date" value="{{dtDate $v.train_start}}" aria-label="Дата начала тренировки">
+            <input type="time" id="train_start_time" name="train_start_time" value="{{dtTime $v.train_start}}" aria-label="Время начала тренировки">
           </div>
         </div>
         <div class="field">

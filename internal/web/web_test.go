@@ -387,3 +387,51 @@ func TestTimezoneSwitchingWebFlow(t *testing.T) {
 		t.Fatalf("export.md mixed tz:\n%s", md)
 	}
 }
+
+func TestSplitDateAndTimeInputs(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.now = time.Date(2026, 12, 17, 14, 41, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+
+	// На «Сегодня» и на странице дня нет datetime-local — используются отдельные date и time.
+	for _, path := range []string{"/", "/days/1"} {
+		_, body := e.do("GET", path, nil)
+		if strings.Contains(body, `type="datetime-local"`) {
+			t.Fatalf("%s still contains datetime-local:\n%s", path, body)
+		}
+		if !strings.Contains(body, `name="wake_at_date" value="2026-12-17"`) || !strings.Contains(body, `name="wake_at_time" value="14:41"`) {
+			t.Fatalf("%s missing split wake inputs:\n%s", path, body)
+		}
+	}
+
+	// Сохранение формы без JS через раздельные *_date / *_time поля.
+	code, _ := e.do("POST", "/days/1", url.Values{
+		"wake_at_date": {"2026-12-17"},
+		"wake_at_time": {"13:30"},
+		"bed_at_date":  {"2026-12-18"},
+		"bed_at_time":  {"03:15"},
+	})
+	if code != http.StatusSeeOther {
+		t.Fatalf("saveForm split dt: %d", code)
+	}
+	_, day1 := e.do("GET", "/days/1", nil)
+	if !strings.Contains(day1, `name="wake_at_time" value="13:30"`) || !strings.Contains(day1, `name="bed_at_time" value="03:15"`) {
+		t.Fatalf("day1 after split save:\n%s", day1)
+	}
+
+	// Открываем день 2 и затем день 3 с prev_bed_at_date / prev_bed_at_time (без JS).
+	e.now = time.Date(2026, 12, 18, 12, 0, 0, 0, tz)
+	e.do("POST", "/wake", url.Values{})
+	e.now = time.Date(2026, 12, 19, 11, 0, 0, 0, tz)
+	code, _ = e.do("POST", "/wake", url.Values{
+		"prev_bed_at_date": {"2026-12-19"},
+		"prev_bed_at_time": {"03:00"},
+	})
+	if code != http.StatusSeeOther {
+		t.Fatalf("wake with split prev_bed_at: %d", code)
+	}
+	_, today := e.do("GET", "/", nil)
+	if !strings.Contains(today, `data-sleep>8:00</b>`) {
+		t.Fatalf("expected 8:00 sleep after split prev_bed_at:\n%s", today)
+	}
+}

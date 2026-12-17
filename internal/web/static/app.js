@@ -24,6 +24,76 @@
     if (cls === "ok") st._t = setTimeout(function () { st.classList.remove("show"); }, 1800);
   }
 
+  function addDaysISO(dateStr, delta) {
+    var p = dateStr.split("-");
+    if (p.length !== 3) return dateStr;
+    var d = new Date(Date.UTC(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10) + delta));
+    return d.toISOString().slice(0, 10);
+  }
+
+  function dtParts(pair) {
+    return {
+      hidden: pair.querySelector("input[type=hidden]"),
+      date: pair.querySelector("input[type=date]"),
+      time: pair.querySelector("input[type=time]")
+    };
+  }
+
+  function syncDTFromValue(root, name, value) {
+    if (!root || !root.querySelector) return;
+    var pair = root.querySelector('[data-dt="' + name + '"]');
+    if (!pair) return;
+    var p = dtParts(pair);
+    var v = value || "";
+    var i = v.indexOf("T");
+    var d = i >= 0 ? v.slice(0, i) : "";
+    var t = i >= 0 ? v.slice(i + 1, i + 6) : "";
+    if (p.hidden) p.hidden.value = v;
+    if (p.date) p.date.value = d;
+    if (p.time) p.time.value = t;
+    pair._lastHadTime = !!t;
+    var clr = root.querySelector('[data-dt-clear="' + name + '"]');
+    if (clr) clr.hidden = !v;
+  }
+
+  function readDT(pair, form, allowClear) {
+    var p = dtParts(pair);
+    if (!p.date || !p.time) return { ready: false, value: "" };
+    var d = p.date.value;
+    var t = p.time.value;
+    if (t && !d) {
+      var baseDate = pair.dataset.baseDate || "";
+      var baseTime = pair.dataset.baseTime || "";
+      if (form && form.elements && form.elements.wake_at && form.elements.wake_at.value) {
+        var wi = form.elements.wake_at.value.indexOf("T");
+        if (wi >= 0) {
+          baseDate = form.elements.wake_at.value.slice(0, wi);
+          baseTime = form.elements.wake_at.value.slice(wi + 1, wi + 6);
+        }
+      }
+      if (baseDate) {
+        d = (baseTime && t <= baseTime) ? addDaysISO(baseDate, 1) : baseDate;
+        p.date.value = d;
+      }
+    }
+    if (allowClear && !t && !p.time.required && pair._lastHadTime) {
+      p.date.value = "";
+      d = "";
+    }
+    if (d && t) {
+      pair._lastHadTime = true;
+      var val = d + "T" + t;
+      if (p.hidden) p.hidden.value = val;
+      return { ready: true, value: val };
+    }
+    if (allowClear && !d && !t && !p.time.required && !p.date.required) {
+      pair._lastHadTime = false;
+      if (p.hidden) p.hidden.value = "";
+      return { ready: true, value: "" };
+    }
+    return { ready: false, value: "" };
+  }
+
   document.querySelectorAll("form.day").forEach(function (form) {
     var url = "/days/" + form.dataset.id + "/field";
     var timers = {};
@@ -69,6 +139,7 @@
           try { if (sessionStorage.getItem(key) === entry.draft) sessionStorage.removeItem(key); } catch (e) {}
           if (pending[name]) return;
           if ((el.type === "hidden" || entry.value === "now" || document.activeElement !== el) && el.value !== j.value) el.value = j.value;
+          syncDTFromValue(form, name, j.value);
           if (name === "train_type") showTrainChip(j.value);
           var w = form.querySelector("[data-wake]");
           if (w && j.wake_hm && w.textContent !== j.wake_hm) w.textContent = j.wake_hm;
@@ -130,14 +201,23 @@
       if (parent && parent.style) parent.style.minHeight = "";
     }
 
+    form.querySelectorAll("[data-dt]").forEach(function (pair) {
+      var p = dtParts(pair);
+      pair._lastHadTime = !!(p.time && p.time.value);
+    });
+
     // Черновик живёт до успешного ответа, в том числе после ухода или блокировки.
     Array.prototype.forEach.call(form.elements, function (el) {
       if (!el.name) return;
+      if (el.type !== "hidden" && el.closest && el.closest("[data-dt]")) return;
       try {
         var draft = sessionStorage.getItem(storagePrefix + el.name);
         if (draft === null) return;
         var value = JSON.parse(draft)[0];
-        if (value !== "now") el.value = value;
+        if (value !== "now") {
+          el.value = value;
+          syncDTFromValue(form, el.name, value);
+        }
         if (el.name === "energy") showEnergy(value);
         if (el.name === "train_type") showTrainChip(value);
         if ((el.name === "train_type" || el.name === "train_start" || el.name === "train_minutes") && value && el.closest) {
@@ -151,8 +231,32 @@
       } catch (e) {}
     });
 
+    form.addEventListener("input", function (e) {
+      var pair = e.target && e.target.closest && e.target.closest("[data-dt]");
+      if (pair) readDT(pair, form, false);
+    });
+
     form.addEventListener("change", function (e) {
+      var pair = e.target && e.target.closest && e.target.closest("[data-dt]");
+      if (pair) {
+        var p = dtParts(pair);
+        var res = readDT(pair, form, true);
+        var clr = form.querySelector('[data-dt-clear="' + pair.dataset.dt + '"]');
+        if (clr && res.ready) clr.hidden = !res.value;
+        if (res.ready && p.hidden) saveValue(p.hidden, res.value);
+        return;
+      }
       if (e.target.name && e.target.type !== "hidden") saveValue(e.target, e.target.value);
+    });
+
+    form.querySelectorAll("[data-dt-clear]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var name = b.dataset.dtClear;
+        var el = form.elements[name];
+        if (!el) return;
+        syncDTFromValue(form, name, "");
+        saveValue(el, "");
+      });
     });
 
     // Сохраняем черновик сразу, а запрос откладываем до паузы в наборе.
@@ -226,6 +330,7 @@
           if (!el) return;
           var had = el.value !== "" || pending[name];
           el.value = "";
+          if (name === "train_start") syncDTFromValue(form, "train_start", "");
           if (name === "train_type") showTrainChip("");
           if (had) {
             stage(el, "");
@@ -290,11 +395,20 @@
     });
   });
 
+  // Синхронизация пар дата+время в обычных формах (прошлый отбой на «Сегодня»).
+  document.querySelectorAll("form:not(.day) [data-dt]").forEach(function (pair) {
+    var f = pair.closest && pair.closest("form");
+    pair.addEventListener("input", function () { readDT(pair, f, false); });
+    pair.addEventListener("change", function () { readDT(pair, f, true); });
+  });
+
   // Восстановление забытого отбоя за предыдущий день прямо на «Сегодня».
   var prevBedForm = document.querySelector("form[data-prev-bed]");
   if (prevBedForm) {
     prevBedForm.addEventListener("submit", function (e) {
       e.preventDefault();
+      var pair = prevBedForm.querySelector("[data-dt]");
+      if (pair) readDT(pair, prevBedForm, true);
       var input = prevBedForm.elements.bed_at;
       var st = prevBedForm.querySelector(".st");
       if (!input || !input.value) return;

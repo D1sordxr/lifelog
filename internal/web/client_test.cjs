@@ -476,3 +476,114 @@ test("авторост отчёта не сбрасывает высоту в au
   assert.deepEqual(heightWrites, ["auto", "202px"]);
   assert.deepEqual(parentLocks, ["440px", ""]);
 });
+
+test("пара дата+время подставляет дату при вводе времени, сохраняет и синхронизирует «сейчас» и очистку", async () => {
+  const sessionStorage = memoryStorage();
+  const sent = [];
+  function makePair(name, dateVal, timeVal, required, baseDate, baseTime) {
+    const pair = {
+      dataset: { dt: name, baseDate: baseDate || "", baseTime: baseTime || "" },
+      hidden: { name, type: "hidden", value: dateVal && timeVal ? `${dateVal}T${timeVal}` : "", closest: () => null },
+      date: { name: `${name}_date`, type: "date", value: dateVal, required: !!required, closest: (s) => s === "[data-dt]" ? pair : null },
+      time: { name: `${name}_time`, type: "time", value: timeVal, required: !!required, closest: (s) => s === "[data-dt]" ? pair : null },
+      querySelector(s) {
+        if (s === "input[type=hidden]") return this.hidden;
+        if (s === "input[type=date]") return this.date;
+        if (s === "input[type=time]") return this.time;
+        return null;
+      }
+    };
+    return pair;
+  }
+
+  const wake = makePair("wake_at", "2026-12-17", "14:41", true);
+  const bed = makePair("bed_at", "", "", false, "2026-12-17", "14:41");
+  const train = makePair("train_start", "", "", false, "2026-12-17", "14:41");
+  const pairs = { wake_at: wake, bed_at: bed, train_start: train };
+
+  let clearBedClick;
+  const clearBedBtn = { hidden: true, dataset: { dtClear: "bed_at" }, addEventListener: (e, fn) => { if (e === "click") clearBedClick = fn; } };
+  let nowTrainClick;
+  const nowTrainBtn = { dataset: { now: "train_start" }, addEventListener: (e, fn) => { if (e === "click") nowTrainClick = fn; } };
+  const clearTrainBtn = { hidden: true, dataset: { dtClear: "train_start" }, addEventListener() {} };
+  const clearBtns = { bed_at: clearBedBtn, train_start: clearTrainBtn };
+
+  const formListeners = {};
+  const elements = [wake.hidden, wake.date, wake.time, bed.hidden, bed.date, bed.time, train.hidden, train.date, train.time];
+  elements.wake_at = wake.hidden;
+  elements.bed_at = bed.hidden;
+  elements.train_start = train.hidden;
+
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements,
+    addEventListener: (e, fn) => { formListeners[e] = fn; },
+    querySelector: (s) => {
+      const mDt = s.match(/^\[data-dt="(.+)"\]$/);
+      if (mDt) return pairs[mDt[1]] || null;
+      const mClr = s.match(/^\[data-dt-clear="(.+)"\]$/);
+      if (mClr) return clearBtns[mClr[1]] || null;
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s === "[data-dt]") return [wake, bed, train];
+      if (s === "[data-dt-clear]") return [clearBedBtn, clearTrainBtn];
+      if (s === "[data-now]") return [nowTrainBtn];
+      return [];
+    }
+  };
+
+  runScript("app.js", {
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (s) => s === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    fetch: async (url, { body }) => {
+      const name = body.get("name");
+      const val = body.get("value");
+      sent.push([name, val]);
+      const ret = val === "now" ? "2026-12-17T21:45" : val;
+      return { ok: true, json: async () => ({ ok: true, value: ret }) };
+    }
+  });
+  await tick();
+
+  // 1. Меняем только время подъёма → отправляется wake_at целиком.
+  wake.time.value = "13:30";
+  formListeners.change({ target: wake.time });
+  await tick();
+  assert.equal(wake.hidden.value, "2026-12-17T13:30");
+  assert.deepEqual(sent[0], ["wake_at", "2026-12-17T13:30"]);
+
+  // 2. Вводим только время отбоя 04:15 (раньше подъёма 13:30) → дата автоматически ставится на следующие сутки.
+  bed.time.value = "04:15";
+  formListeners.change({ target: bed.time });
+  await tick();
+  assert.equal(bed.date.value, "2026-12-18");
+  assert.equal(bed.hidden.value, "2026-12-18T04:15");
+  assert.equal(clearBedBtn.hidden, false);
+  assert.deepEqual(sent[1], ["bed_at", "2026-12-18T04:15"]);
+
+  // 3. Очистка отбоя кнопкой очищает дату, время и сохраняет "".
+  clearBedClick();
+  await tick();
+  assert.equal(bed.date.value, "");
+  assert.equal(bed.time.value, "");
+  assert.equal(bed.hidden.value, "");
+  assert.equal(clearBedBtn.hidden, true);
+  assert.deepEqual(sent[2], ["bed_at", ""]);
+
+  // 4. Кнопка «сейчас» для начала тренировки раскладывает ответ сервера в date и time.
+  nowTrainClick();
+  await tick();
+  assert.equal(train.date.value, "2026-12-17");
+  assert.equal(train.time.value, "21:45");
+  assert.equal(clearTrainBtn.hidden, false);
+  assert.deepEqual(sent[3], ["train_start", "now"]);
+});

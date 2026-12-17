@@ -146,6 +146,8 @@ textarea[data-autogrow] { overflow-y: hidden; }
 .row > .grow { flex: 2 1 0; }
 .row .field { margin-bottom: 0; }
 form.day > .row { margin: 18px 0; }
+.dt-pair { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 8px; }
+.gap-sm { margin-top: 10px; width: 100%; }
 
 .st { font-size: 13px; opacity: 0; transition: opacity .4s; }
 .field label, .lbl { white-space: nowrap; }

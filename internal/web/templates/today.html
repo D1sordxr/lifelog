@@ -7,8 +7,12 @@
     <p>Похоже, отбой не отмечен — день открыт больше 16 часов. Если помнишь время отбоя, укажи его (необязательно) и начни новый день.</p>
     <form method="post" action="/wake">
       <div class="field compact">
-        <label for="prev_bed_at">Отбой прошлого дня (необязательно)</label>
-        <input type="datetime-local" id="prev_bed_at" name="prev_bed_at">
+        <label for="prev_bed_at_time">Отбой прошлого дня (необязательно)</label>
+        <div class="dt-pair" data-dt="prev_bed_at" data-base-date="{{dtDate .Day.Values.wake_at}}" data-base-time="{{dtTime .Day.Values.wake_at}}">
+          <input type="hidden" name="prev_bed_at">
+          <input type="date" id="prev_bed_at_date" name="prev_bed_at_date" aria-label="Дата отбоя прошлого дня">
+          <input type="time" id="prev_bed_at_time" name="prev_bed_at_time" aria-label="Время отбоя прошлого дня">
+        </div>
       </div>
       <button class="btn">Подъём — новый день</button>
     </form>
@@ -19,10 +23,12 @@
     <summary>Отбой за {{.Day.MissingPrevBedDate}} не отмечен — указать</summary>
     <form method="post" action="/days/{{.Day.MissingPrevBedID}}" class="prev-bed-form" data-prev-bed="{{.Day.MissingPrevBedID}}">
       <input type="hidden" name="back" value="/">
-      <div class="row">
-        <input type="datetime-local" name="bed_at" aria-label="Отбой прошлого дня" required>
-        <button class="btn small">Сохранить</button>
+      <div class="dt-pair" data-dt="bed_at" data-base-date="{{.Day.MissingPrevBedWakeDate}}" data-base-time="{{.Day.MissingPrevBedWakeTime}}">
+        <input type="hidden" name="bed_at">
+        <input type="date" name="bed_at_date" aria-label="Дата отбоя прошлого дня" required>
+        <input type="time" name="bed_at_time" aria-label="Время отбоя прошлого дня" required>
       </div>
+      <button class="btn small gap-sm">Сохранить</button>
       <span class="st block" aria-live="polite"></span>
     </form>
   </details>
