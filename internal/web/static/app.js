@@ -68,16 +68,16 @@
           var key = storagePrefix + name;
           try { if (sessionStorage.getItem(key) === entry.draft) sessionStorage.removeItem(key); } catch (e) {}
           if (pending[name]) return;
-          if (el.type === "hidden" || entry.value === "now" || document.activeElement !== el) el.value = j.value;
+          if ((el.type === "hidden" || entry.value === "now" || document.activeElement !== el) && el.value !== j.value) el.value = j.value;
           if (name === "train_type") showTrainChip(j.value);
           var w = form.querySelector("[data-wake]");
-          if (w && j.wake_hm) w.textContent = j.wake_hm;
+          if (w && j.wake_hm && w.textContent !== j.wake_hm) w.textContent = j.wake_hm;
           var s = form.querySelector("[data-sleep]");
-          if (s && j.sleep) s.textContent = j.sleep;
+          if (s && j.sleep && s.textContent !== j.sleep) s.textContent = j.sleep;
           var ts = form.querySelector("[data-train-stats]");
-          if (ts && j.train_stats !== undefined) ts.textContent = j.train_stats;
+          if (ts && j.train_stats !== undefined && ts.textContent !== j.train_stats) ts.textContent = j.train_stats;
           var ct = form.querySelector("[data-clear-train]");
-          if (ct && j.has_train !== undefined) ct.hidden = !j.has_train;
+          if (ct && j.has_train !== undefined && ct.hidden !== !j.has_train) ct.hidden = !j.has_train;
           flash(st, "сохранено", "ok");
         })
         .catch(function (e) { flash(st, "ошибка: " + e.message, "err"); })
@@ -105,10 +105,29 @@
       });
     }
 
-    function grow(el) {
+    // При наборе (shrink=false) только растим высоту без сброса в "auto",
+    // иначе iOS WebView при каждом input/T9 сжимает страницу и прокручивает её вверх-вниз.
+    function grow(el, shrink) {
       if (!el || !el.style || typeof el.scrollHeight !== "number") return;
+      var border = (typeof el.offsetHeight === "number" && typeof el.clientHeight === "number")
+        ? (el.offsetHeight - el.clientHeight) : 2;
+      if (!shrink && typeof el.clientHeight === "number" && el.clientHeight > 0) {
+        if (el.scrollHeight > el.clientHeight + 1) {
+          el.style.height = (el.scrollHeight + border) + "px";
+          if (el.scrollTop) el.scrollTop = 0;
+        }
+        return;
+      }
+      var parent = el.parentElement;
+      if (parent && parent.style && typeof parent.offsetHeight === "number" && parent.offsetHeight > 0) {
+        parent.style.minHeight = parent.offsetHeight + "px";
+      }
+      var prev = el.style.height;
       el.style.height = "auto";
-      if (el.scrollHeight > 0) el.style.height = (el.scrollHeight + 2) + "px";
+      var next = el.scrollHeight > 0 ? (el.scrollHeight + border) + "px" : prev;
+      if (next) el.style.height = next;
+      if (el.scrollTop) el.scrollTop = 0;
+      if (parent && parent.style) parent.style.minHeight = "";
     }
 
     // Черновик живёт до успешного ответа, в том числе после ухода или блокировки.
@@ -139,14 +158,19 @@
     // Сохраняем черновик сразу, а запрос откладываем до паузы в наборе.
     form.querySelectorAll("textarea, input[type=text], input[type=number]").forEach(function (el) {
       el.addEventListener("input", function () {
-        if (el.dataset && el.dataset.autogrow !== undefined) grow(el);
+        if (el.dataset && el.dataset.autogrow !== undefined) grow(el, false);
         stage(el, el.value);
         clearTimeout(timers[el.name]);
         timers[el.name] = setTimeout(function () { save(el.name, false); }, 1200);
       });
     });
 
-    form.querySelectorAll("textarea[data-autogrow]").forEach(grow);
+    form.querySelectorAll("textarea[data-autogrow]").forEach(function (el) {
+      grow(el, true);
+      if (el.dataset && el.dataset.autogrow !== undefined && el.addEventListener) {
+        el.addEventListener("blur", function () { grow(el, true); });
+      }
+    });
 
     // Вставка текущего времени в отчёт.
     var report = form.elements.report;
@@ -157,7 +181,7 @@
         var hm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
         var prefix = report.value === "" || report.value.endsWith("\n") ? "" : "\n";
         report.value = report.value + prefix + hm + " — ";
-        grow(report);
+        grow(report, false);
         if (report.focus) report.focus();
         if (report.setSelectionRange) {
           var end = report.value.length;

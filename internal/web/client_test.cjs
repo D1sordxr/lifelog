@@ -387,3 +387,92 @@ test("кнопка активности переключается в 1 тап, 
   assert.equal(btn.getAttribute("aria-pressed"), "true");
   assert.equal(cnt.textContent, "3/7");
 });
+
+test("авторост отчёта не сбрасывает высоту в auto при наборе и фиксирует родителя при сжатии на blur", async () => {
+  const sessionStorage = memoryStorage();
+  const heightWrites = [];
+  const parentLocks = [];
+  let curHeight = "";
+  let scrollH = 400;
+  let clientH = 400;
+  let offsetH = 402;
+  const listeners = {};
+  const parent = {
+    offsetHeight: 440,
+    style: {
+      set minHeight(v) { parentLocks.push(v); },
+      get minHeight() { return parentLocks[parentLocks.length - 1] || ""; }
+    }
+  };
+  const report = {
+    name: "report",
+    value: "Длинный текст",
+    dataset: { autogrow: "" },
+    parentElement: parent,
+    scrollTop: 0,
+    get scrollHeight() { return scrollH; },
+    get clientHeight() { return clientH; },
+    get offsetHeight() { return offsetH; },
+    style: {
+      set height(v) {
+        heightWrites.push(v);
+        curHeight = v;
+        if (v.endsWith("px")) {
+          const px = parseInt(v, 10);
+          offsetH = px;
+          clientH = px - 2;
+        }
+      },
+      get height() { return curHeight; }
+    },
+    closest: () => null,
+    addEventListener: (e, fn) => { listeners[e] = fn; }
+  };
+  const elements = [report];
+  elements.report = report;
+  const form = {
+    dataset: { id: "7", userId: "1" },
+    elements,
+    addEventListener() {},
+    querySelector: () => null,
+    querySelectorAll: (s) => (s.startsWith("textarea") ? [report] : [])
+  };
+  runScript("app.js", {
+    window: { addEventListener() {} },
+    document: {
+      hidden: false,
+      querySelectorAll: (s) => s === "form.day" ? [form] : [],
+      querySelector: () => null,
+      addEventListener() {}
+    },
+    sessionStorage,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, value: report.value }) })
+  });
+  await tick();
+
+  // После инициализации очищаем лог записей высоты.
+  assert.equal(curHeight, "402px");
+  heightWrites.length = 0;
+  parentLocks.length = 0;
+
+  // Набор / Т9 без новой строки: никаких записей в style.height (и никакого "auto").
+  listeners.input();
+  assert.deepEqual(heightWrites, []);
+
+  // Новая строка: растём напрямую до 430px без сброса в "auto" и сбрасываем scrollTop.
+  scrollH = 428;
+  report.scrollTop = 26;
+  listeners.input();
+  assert.deepEqual(heightWrites, ["430px"]);
+  assert.equal(report.scrollTop, 0);
+
+  // Удаление строк и уход из поля (blur): сжимается с блокировкой minHeight родителя.
+  heightWrites.length = 0;
+  parentLocks.length = 0;
+  scrollH = 200;
+  listeners.blur();
+  assert.deepEqual(heightWrites, ["auto", "202px"]);
+  assert.deepEqual(parentLocks, ["440px", ""]);
+});
